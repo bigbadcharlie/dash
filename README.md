@@ -99,3 +99,36 @@ To surface your Ansible task templates, one-click task launching with live logs,
    - **Project ID:** leave blank to auto-detect your first project
    - Click **Test** → **Save Changes**
 3. Restart `homelab-updater` (`sudo systemctl restart homelab-updater`) after pulling the latest `dash` repo so the `GET /trivy` endpoint serves `/home/ops/.cache/trivy/last-scan.json`.
+
+## Untitled Merchant (Firebase Production Summary API)
+
+To stream live aggregate inventory, open orders, and Square / eBay / Poshmark sync health into HomeHub without exposing customer PII or write permissions:
+
+1. Expose a read-only `GET` endpoint (Next.js `/api/summary` or Firebase HTTPS Cloud Function) that verifies `Authorization: Bearer <DASHBOARD_SUMMARY_TOKEN>` using `crypto.timingSafeEqual` and returns JSON (all sections optional):
+   ```json
+   {
+     "generatedAt": "2026-12-06T20:00:00Z",
+     "currencySymbol": "$",
+     "inventory": {
+       "totalItems": 340,
+       "activeCount": 312,
+       "draftCount": 28,
+       "lowStockCount": 6,
+       "outOfStockCount": 2,
+       "unsyncedCount": 0
+     },
+     "orders": {
+       "pendingFulfillment": 3,
+       "todayCount": 4,
+       "mtdCount": 42,
+       "mtdRevenue": 3890.5
+     },
+     "channels": [
+       { "key": "square", "name": "Square", "status": "ok", "listedCount": 312, "errorCount": 0, "lastSyncAt": "2026-12-06T19:55:00Z" },
+       { "key": "ebay", "name": "eBay", "status": "ok", "listedCount": 285, "pendingCount": 2, "errorCount": 0, "lastSyncAt": "2026-12-06T19:52:00Z" },
+       { "key": "poshmark", "name": "Poshmark", "status": "warn", "listedCount": 190, "errorCount": 1, "lastSyncAt": "2026-12-06T18:10:00Z", "detail": "1 listing needs relist" }
+     ],
+     "alerts": []
+   }
+   ```
+2. Open **Dash → Settings → Production → Live Store Metrics**, enter your endpoint URL and Bearer token, click **Test**, then **Save Changes**.

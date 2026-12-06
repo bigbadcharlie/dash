@@ -169,6 +169,13 @@ export function SettingsDrawer({
   const [merchantGithubTokenInput, setMerchantGithubTokenInput] = useState("");
   const [clearMerchantGithubToken, setClearMerchantGithubToken] =
     useState(false);
+  const [merchantSummaryUrl, setMerchantSummaryUrl] = useState(
+    settings.merchantSummaryUrl
+  );
+  const [merchantSummaryTokenInput, setMerchantSummaryTokenInput] =
+    useState("");
+  const [clearMerchantSummaryToken, setClearMerchantSummaryToken] =
+    useState(false);
   const [merchantSquareDashboardUrl, setMerchantSquareDashboardUrl] = useState(
     settings.merchantSquareDashboardUrl
   );
@@ -260,6 +267,9 @@ export function SettingsDrawer({
     setMerchantGithubRepo(settings.merchantGithubRepo);
     setMerchantGithubTokenInput("");
     setClearMerchantGithubToken(false);
+    setMerchantSummaryUrl(settings.merchantSummaryUrl);
+    setMerchantSummaryTokenInput("");
+    setClearMerchantSummaryToken(false);
     setMerchantSquareDashboardUrl(settings.merchantSquareDashboardUrl);
     setMerchantSquareDevUrl(settings.merchantSquareDevUrl);
     setMerchantEbaySellerUrl(settings.merchantEbaySellerUrl);
@@ -330,6 +340,8 @@ export function SettingsDrawer({
             merchantFirebaseProjectId,
             merchantGithubRepo,
             merchantGithubToken: merchantGithubTokenInput || undefined,
+            merchantSummaryUrl,
+            merchantSummaryToken: merchantSummaryTokenInput || undefined,
           },
         }),
       });
@@ -405,6 +417,9 @@ export function SettingsDrawer({
           merchantGithubRepo,
           merchantGithubToken: merchantGithubTokenInput,
           clearMerchantGithubToken,
+          merchantSummaryUrl,
+          merchantSummaryToken: merchantSummaryTokenInput,
+          clearMerchantSummaryToken,
           merchantSquareDashboardUrl,
           merchantSquareDevUrl,
           merchantEbaySellerUrl,
@@ -640,6 +655,66 @@ export function SettingsDrawer({
                   HomeHub probes these URLs for live uptime &amp; latency and auto-links your Firebase Console, Hosting, Firestore, and Auth pages using the Project ID.
                 </span>
                 {renderTestBanner("merchant")}
+              </div>
+
+              <div className="config-group">
+                <div className="config-group-head">
+                  <h3 className="config-group-title">
+                    Live Store Metrics (Read-Only Summary API)
+                  </h3>
+                  {renderTestButton("merchant")}
+                </div>
+                <div className="field">
+                  <label htmlFor="cfg-merch-summary-url">
+                    Summary Endpoint URL
+                  </label>
+                  <input
+                    id="cfg-merch-summary-url"
+                    className="input mono"
+                    value={merchantSummaryUrl}
+                    onChange={(e) => setMerchantSummaryUrl(e.target.value)}
+                    placeholder="https://untitledmerchant.com/api/summary"
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="cfg-merch-summary-tok">
+                    Summary Bearer Token (<code>DASHBOARD_SUMMARY_TOKEN</code>)
+                  </label>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <input
+                      id="cfg-merch-summary-tok"
+                      type="password"
+                      className="input mono"
+                      value={merchantSummaryTokenInput}
+                      onChange={(e) => {
+                        setMerchantSummaryTokenInput(e.target.value);
+                        setClearMerchantSummaryToken(false);
+                      }}
+                      placeholder={
+                        settings.merchantSummaryTokenConfigured &&
+                        !clearMerchantSummaryToken
+                          ? `Saved (${settings.merchantSummaryTokenPreview})`
+                          : "Read-only Bearer token verified server-side"
+                      }
+                    />
+                    {settings.merchantSummaryTokenConfigured &&
+                      !clearMerchantSummaryToken && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger-text"
+                          onClick={() => {
+                            setClearMerchantSummaryToken(true);
+                            setMerchantSummaryTokenInput("");
+                          }}
+                        >
+                          Clear
+                        </button>
+                      )}
+                  </div>
+                  <span className="field-hint">
+                    Called strictly server-side from HomeHub with <code>Authorization: Bearer &lt;token&gt;</code>. Pulls aggregate inventory counts, open orders, and Square/eBay/Poshmark sync health (zero customer PII).
+                  </span>
+                </div>
               </div>
 
               <div className="config-group">

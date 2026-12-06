@@ -99,6 +99,10 @@ export interface DashPublicSettings {
   merchantGithubTokenConfigured: boolean;
   merchantGithubTokenSource: "settings" | "env" | "none";
   merchantGithubTokenPreview: string | null;
+  merchantSummaryUrl: string;
+  merchantSummaryTokenConfigured: boolean;
+  merchantSummaryTokenSource: "settings" | "env" | "none";
+  merchantSummaryTokenPreview: string | null;
   merchantSquareDashboardUrl: string;
   merchantSquareDevUrl: string;
   merchantEbaySellerUrl: string;
@@ -113,6 +117,7 @@ export interface ResolvedDashConfig extends DashPublicSettings {
   updaterToken: string | null;
   semaphoreToken: string | null;
   merchantGithubToken: string | null;
+  merchantSummaryToken: string | null;
 }
 
 export interface BudgetSummary {
@@ -423,12 +428,54 @@ export interface MerchantDeployStatus {
   error: string | null;
 }
 
+export interface MerchantChannelStatus {
+  key: string;
+  name: string;
+  status: "ok" | "syncing" | "warn" | "error" | "disconnected";
+  listedCount: number | null;
+  pendingCount: number | null;
+  errorCount: number | null;
+  lastSyncAt: string | null;
+  detail: string | null;
+}
+
+export interface MerchantLiveAlert {
+  id: string;
+  severity: "critical" | "warning" | "info";
+  title: string;
+  detail: string | null;
+  href: string | null;
+}
+
+export interface MerchantLiveStats {
+  generatedAt: string | null;
+  currencySymbol: string;
+  inventory: {
+    totalItems: number | null;
+    activeCount: number | null;
+    draftCount: number | null;
+    lowStockCount: number | null;
+    outOfStockCount: number | null;
+    unsyncedCount: number | null;
+  } | null;
+  orders: {
+    pendingFulfillment: number | null;
+    todayCount: number | null;
+    mtdCount: number | null;
+    mtdRevenue: number | null;
+  } | null;
+  channels: MerchantChannelStatus[];
+  alerts: MerchantLiveAlert[];
+}
+
 export interface MerchantSummary {
   name: string;
   firebaseProjectId: string | null;
   storeProbe: MerchantEndpointProbe | null;
   appProbe: MerchantEndpointProbe | null;
   deploy: MerchantDeployStatus | null;
+  liveStats: MerchantLiveStats | null;
+  liveStatsError: string | null;
 }
 
 export interface DashboardPayload {

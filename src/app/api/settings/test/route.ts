@@ -53,6 +53,8 @@ interface TestRequestBody {
     merchantFirebaseProjectId?: string;
     merchantGithubRepo?: string;
     merchantGithubToken?: string;
+    merchantSummaryUrl?: string;
+    merchantSummaryToken?: string;
   };
 }
 
@@ -113,6 +115,10 @@ export async function POST(req: NextRequest) {
       merchantGithubToken: ov.merchantGithubToken?.trim()
         ? ov.merchantGithubToken.trim()
         : base.merchantGithubToken,
+      merchantSummaryUrl: ov.merchantSummaryUrl?.trim() ?? base.merchantSummaryUrl,
+      merchantSummaryToken: ov.merchantSummaryToken?.trim()
+        ? ov.merchantSummaryToken.trim()
+        : base.merchantSummaryToken,
     };
 
     switch (target) {
@@ -269,11 +275,22 @@ export async function POST(req: NextRequest) {
             );
           }
         }
+        if (res.data.liveStats) {
+          const inv = res.data.liveStats.inventory;
+          const chCount = res.data.liveStats.channels.length;
+          const active = inv?.activeCount ?? inv?.totalItems;
+          parts.push(
+            `Summary API OK (${active !== null && active !== undefined ? `${active} items, ` : ""}${chCount} channel${chCount === 1 ? "" : "s"})`
+          );
+        } else if (res.data.liveStatsError) {
+          ok = false;
+          parts.push(`Summary API error (${res.data.liveStatsError})`);
+        }
         if (parts.length === 0) {
           return NextResponse.json({
             ok: false,
             message:
-              "Enter a Storefront URL, Firebase Project ID, or GitHub repo to test live monitoring.",
+              "Enter a Storefront URL, Summary API URL, Firebase Project ID, or GitHub repo to test.",
           });
         }
         return NextResponse.json({

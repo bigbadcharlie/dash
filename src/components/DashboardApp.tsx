@@ -1233,6 +1233,234 @@ export function DashboardApp({
                         </div>
                       </div>
 
+                      {/* Live Store Metrics & Channel Sync Health (from /api/summary) */}
+                      {m?.liveStats ? (
+                        (() => {
+                          const live = m.liveStats;
+                          const inv = live.inventory;
+                          const ord = live.orders;
+                          const sym = live.currencySymbol || "$";
+                          const kpiTiles: Array<{
+                            key: string;
+                            label: string;
+                            value: string;
+                            sub?: string;
+                            blur?: boolean;
+                            tone?: "ok" | "warn" | "danger";
+                          }> = [];
+
+                          if (inv) {
+                            const primaryInv = inv.activeCount ?? inv.totalItems;
+                            if (primaryInv !== null && primaryInv !== undefined) {
+                              const invSubs: string[] = [];
+                              if (inv.totalItems !== null && inv.activeCount !== null && inv.totalItems !== inv.activeCount) {
+                                invSubs.push(`${inv.totalItems} total`);
+                              }
+                              if (inv.draftCount !== null && inv.draftCount > 0) {
+                                invSubs.push(`${inv.draftCount} draft`);
+                              }
+                              kpiTiles.push({
+                                key: "inv-active",
+                                label: inv.activeCount !== null ? "Active Inventory" : "Total Inventory",
+                                value: primaryInv.toLocaleString("en-US"),
+                                sub: invSubs.join(" · ") || undefined,
+                              });
+                            }
+                            if (inv.unsyncedCount !== null && inv.unsyncedCount !== undefined) {
+                              kpiTiles.push({
+                                key: "inv-unsynced",
+                                label: "Unsynced Items",
+                                value: inv.unsyncedCount.toLocaleString("en-US"),
+                                tone: inv.unsyncedCount > 0 ? "warn" : "ok",
+                                sub:
+                                  inv.lowStockCount !== null && inv.lowStockCount > 0
+                                    ? `${inv.lowStockCount} low stock`
+                                    : inv.unsyncedCount === 0
+                                      ? "All channels in sync"
+                                      : "Needs sync",
+                              });
+                            } else if (inv.lowStockCount !== null && inv.lowStockCount !== undefined) {
+                              kpiTiles.push({
+                                key: "inv-low",
+                                label: "Low Stock",
+                                value: inv.lowStockCount.toLocaleString("en-US"),
+                                tone: inv.lowStockCount > 0 ? "warn" : "ok",
+                                sub:
+                                  inv.outOfStockCount !== null && inv.outOfStockCount > 0
+                                    ? `${inv.outOfStockCount} out of stock`
+                                    : undefined,
+                              });
+                            }
+                          }
+
+                          if (ord) {
+                            if (ord.pendingFulfillment !== null && ord.pendingFulfillment !== undefined) {
+                              kpiTiles.push({
+                                key: "ord-open",
+                                label: "Pending Fulfillment",
+                                value: ord.pendingFulfillment.toLocaleString("en-US"),
+                                tone: ord.pendingFulfillment > 0 ? "warn" : "ok",
+                                sub:
+                                  ord.todayCount !== null
+                                    ? `${ord.todayCount} order${ord.todayCount === 1 ? "" : "s"} today`
+                                    : undefined,
+                              });
+                            }
+                            if (ord.mtdRevenue !== null && ord.mtdRevenue !== undefined) {
+                              kpiTiles.push({
+                                key: "ord-rev",
+                                label: "MTD Sales",
+                                value: formatCompactMoney(ord.mtdRevenue, sym),
+                                blur: true,
+                                sub:
+                                  ord.mtdCount !== null
+                                    ? `${ord.mtdCount} order${ord.mtdCount === 1 ? "" : "s"} MTD`
+                                    : undefined,
+                              });
+                            } else if (ord.mtdCount !== null && ord.mtdCount !== undefined) {
+                              kpiTiles.push({
+                                key: "ord-mtd",
+                                label: "MTD Orders",
+                                value: ord.mtdCount.toLocaleString("en-US"),
+                                sub:
+                                  ord.todayCount !== null
+                                    ? `${ord.todayCount} today`
+                                    : undefined,
+                              });
+                            }
+                          }
+
+                          return (
+                            <div className="merchant-live-block">
+                              {kpiTiles.length > 0 && (
+                                <div className="merchant-kpi-grid">
+                                  {kpiTiles.map((tile) => (
+                                    <div key={tile.key} className="stat-tile">
+                                      <div className="stat-tile-label">{tile.label}</div>
+                                      <div
+                                        className={`stat-tile-value ${tile.blur && privacyBlur ? "privacy-blur" : ""}`}
+                                        style={
+                                          tile.tone === "warn"
+                                            ? { color: "var(--status-warn)" }
+                                            : tile.tone === "danger"
+                                              ? { color: "var(--status-danger)" }
+                                              : tile.tone === "ok"
+                                                ? { color: "var(--status-ok)" }
+                                                : undefined
+                                        }
+                                      >
+                                        {tile.value}
+                                      </div>
+                                      {tile.sub && (
+                                        <div className="mini-row-sub">{tile.sub}</div>
+                                      )}
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+
+                              {live.channels.length > 0 && (
+                                <div className="merchant-channel-wrap">
+                                  <div className="ops-subhead">
+                                    <span>Channel Sync Health</span>
+                                    {live.generatedAt && (
+                                      <span className="mono">
+                                        Updated {formatShortTimestamp(live.generatedAt, data.generatedAt)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="merchant-channel-grid">
+                                    {live.channels.map((ch) => {
+                                      const dot =
+                                        ch.status === "ok"
+                                          ? "ok"
+                                          : ch.status === "error" || ch.status === "disconnected"
+                                            ? "danger"
+                                            : "warn";
+                                      const pillClass =
+                                        ch.status === "ok"
+                                          ? "pill-ok"
+                                          : ch.status === "error" || ch.status === "disconnected"
+                                            ? "pill-danger"
+                                            : ch.status === "syncing"
+                                              ? "pill-info"
+                                              : "pill-warn";
+                                      const pillLabel =
+                                        ch.status === "ok"
+                                          ? "Synced"
+                                          : ch.status === "syncing"
+                                            ? "Syncing"
+                                            : ch.status === "warn"
+                                              ? "Warning"
+                                              : ch.status === "disconnected"
+                                                ? "Disconnected"
+                                                : "Error";
+                                      return (
+                                        <div key={ch.key} className="merchant-channel-card">
+                                          <div className="merchant-status-top">
+                                            <div className="mini-row-left">
+                                              <span className={`status-dot ${dot}`} />
+                                              <span className="mini-row-title">{ch.name}</span>
+                                            </div>
+                                            <span className={`pill ${pillClass}`}>{pillLabel}</span>
+                                          </div>
+                                          <div className="merchant-channel-meta mono">
+                                            <span>
+                                              {ch.listedCount !== null
+                                                ? `${ch.listedCount.toLocaleString("en-US")} listed`
+                                                : ch.detail || "Connected"}
+                                            </span>
+                                            <span>
+                                              {ch.errorCount && ch.errorCount > 0
+                                                ? `${ch.errorCount} err`
+                                                : ch.pendingCount && ch.pendingCount > 0
+                                                  ? `${ch.pendingCount} pending`
+                                                  : ch.lastSyncAt
+                                                    ? formatShortTimestamp(ch.lastSyncAt, data.generatedAt)
+                                                    : ""}
+                                            </span>
+                                          </div>
+                                          {ch.detail && ch.listedCount !== null && (
+                                            <div className="mini-row-sub">{ch.detail}</div>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()
+                      ) : m?.liveStatsError ? (
+                        <div className="module-notice error" style={{ padding: "11px 13px" }}>
+                          <div className="module-notice-title">
+                            Unable to sync live metrics from Summary API
+                          </div>
+                          <div className="module-notice-desc">{m.liveStatsError}</div>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => openSettings("merchant")}
+                          >
+                            Check Summary API Settings
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="merchant-summary-prompt">
+                          <span className="field-hint">
+                            Want live inventory counts, pending orders, and Square / eBay / Poshmark sync health here?
+                          </span>
+                          <button
+                            type="button"
+                            className="merchant-inline-cta"
+                            onClick={() => openSettings("merchant")}
+                          >
+                            Connect read-only Summary API →
+                          </button>
+                        </div>
+                      )}
+
                       {/* 3-Column Launchpad: Sales Channels | Developer Portals | Firebase Ops */}
                       <div className="merchant-links-grid">
                         {/* Column 1: Sales & Sync Channels */}

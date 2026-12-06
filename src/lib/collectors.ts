@@ -13,8 +13,11 @@ import type {
   DockerContainerItem,
   DockerSummary,
   GarageSummary,
+  MerchantChannelStatus,
   MerchantDeployStatus,
   MerchantEndpointProbe,
+  MerchantLiveAlert,
+  MerchantLiveStats,
   MerchantSummary,
   ModuleResult,
   ProxmoxGuest,
@@ -808,6 +811,50 @@ function buildAttentionList(params: {
         href: m.deploy.htmlUrl || `https://github.com/${m.deploy.repo}/actions`,
       });
     }
+    if (m.liveStats) {
+      for (const ch of m.liveStats.channels) {
+        if (ch.status === "error" || ch.status === "disconnected") {
+          items.push({
+            id: `merchant-channel-${ch.key}`,
+            severity: "warning",
+            source: "merchant",
+            sourceLabel: m.name,
+            title: `${ch.name} sync ${ch.status === "disconnected" ? "disconnected" : "error"}`,
+            detail:
+              ch.detail ||
+              (ch.errorCount ? `${ch.errorCount} sync errors` : `Check ${ch.name} integration`),
+            href: m.appProbe?.url || m.storeProbe?.url || null,
+          });
+        }
+      }
+      if (
+        m.liveStats.orders?.pendingFulfillment !== null &&
+        m.liveStats.orders?.pendingFulfillment !== undefined &&
+        m.liveStats.orders.pendingFulfillment > 0
+      ) {
+        const count = m.liveStats.orders.pendingFulfillment;
+        items.push({
+          id: "merchant-pending-orders",
+          severity: "info",
+          source: "merchant",
+          sourceLabel: m.name,
+          title: `${count} order${count === 1 ? "" : "s"} waiting for fulfillment`,
+          detail: `${m.name} open order queue`,
+          href: m.appProbe?.url || m.storeProbe?.url || null,
+        });
+      }
+      for (const al of m.liveStats.alerts.slice(0, 4)) {
+        items.push({
+          id: `merchant-alert-${al.id}`,
+          severity: al.severity,
+          source: "merchant",
+          sourceLabel: m.name,
+          title: al.title,
+          detail: al.detail || m.name,
+          href: al.href || m.appProbe?.url || m.storeProbe?.url || null,
+        });
+      }
+    }
   }
 
   const order = { critical: 0, warning: 1, info: 2 };
@@ -1179,6 +1226,158 @@ async function fetchMerchantDeployStatus(
   }
 }
 
+function optNum(val: unknown): number | null {
+  if (val === null || val === undefined || val === "") return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+function normalizeChannelStatus(raw: unknown): MerchantChannelStatus["status"] {
+  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (s === "ok" || s === "healthy" || s === "connected" || s === "synced") return "ok";
+  if (s === "syncing" || s === "running" || s === "in_progress") return "syncing";
+  if (s === "warn" || s === "warning" || s === "degraded") return "warn";
+  if (s === "error" || s === "failed" || s === "fail") return "error";
+  if (s === "disconnected" || s === "offline" || s === "unlinked") return "disconnected";
+  return "ok";
+}
+
+function normalizeAlertSeverity(raw: unknown): MerchantLiveAlert["severity"] {
+  const s = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (s === "critical" || s === "error") return "critical";
+  if (s === "warning" || s === "warn") return "warning";
+  return "info";
+}
+
+async function fetchMerchantLiveStats(
+  url: string,
+  token: string | null
+): Promise<{ data: MerchantLiveStats | null; error: string | null }> {
+  const cleanUrl = url.trim();
+  if (!cleanUrl) return { data: null, error: null };
+
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    "User-Agent": "HomeHub-Dash",
+  };
+  if (token?.trim()) {
+    headers.Authorization = `Bearer ${token.trim()}`;
+    headers["X-Dashboard-Token"] = token.trim();
+  }
+
+  try {
+    const { data: raw } = await requestJson<Record<string, unknown>>(cleanUrl, {
+      headers,
+      timeoutMs: 5000,
+    });
+
+    if (!raw || typeof raw !== "object") {
+      return { data: null, error: "Invalid JSON from summary endpoint." };
+    }
+
+    const invRaw =
+      raw.inventory && typeof raw.inventory === "object"
+        ? (raw.inventory as Record<string, unknown>)
+        : null;
+    const ordRaw =
+      raw.orders && typeof raw.orders === "object"
+        ? (raw.orders as Record<string, unknown>)
+        : null;
+
+    const channels: MerchantChannelStatus[] = Array.isArray(raw.channels)
+      ? raw.channels
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+          .map((ch, idx) => {
+            const name =
+              typeof ch.name === "string" && ch.name.trim()
+                ? ch.name.trim()
+                : typeof ch.key === "string" && ch.key.trim()
+                  ? ch.key.trim()
+                  : `Channel ${idx + 1}`;
+            const key =
+              typeof ch.key === "string" && ch.key.trim()
+                ? ch.key.trim().toLowerCase()
+                : name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+            return {
+              key,
+              name,
+              status: normalizeChannelStatus(ch.status),
+              listedCount: optNum(ch.listedCount ?? ch.listed),
+              pendingCount: optNum(ch.pendingCount ?? ch.pending),
+              errorCount: optNum(ch.errorCount ?? ch.errors),
+              lastSyncAt:
+                typeof ch.lastSyncAt === "string" && ch.lastSyncAt.trim()
+                  ? ch.lastSyncAt.trim()
+                  : null,
+              detail:
+                typeof ch.detail === "string" && ch.detail.trim()
+                  ? ch.detail.trim()
+                  : null,
+            };
+          })
+      : [];
+
+    const alerts: MerchantLiveAlert[] = Array.isArray(raw.alerts)
+      ? raw.alerts
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object"))
+          .map((al, idx) => ({
+            id:
+              typeof al.id === "string" && al.id.trim()
+                ? al.id.trim()
+                : `alert-${idx}`,
+            severity: normalizeAlertSeverity(al.severity),
+            title:
+              typeof al.title === "string" && al.title.trim()
+                ? al.title.trim()
+                : "Store alert",
+            detail:
+              typeof al.detail === "string" && al.detail.trim()
+                ? al.detail.trim()
+                : null,
+            href:
+              typeof al.href === "string" && al.href.trim()
+                ? al.href.trim()
+                : null,
+          }))
+      : [];
+
+    const liveStats: MerchantLiveStats = {
+      generatedAt:
+        typeof raw.generatedAt === "string" ? raw.generatedAt : null,
+      currencySymbol:
+        typeof raw.currencySymbol === "string" && raw.currencySymbol.trim()
+          ? raw.currencySymbol.trim()
+          : "$",
+      inventory: invRaw
+        ? {
+            totalItems: optNum(invRaw.totalItems ?? invRaw.total),
+            activeCount: optNum(invRaw.activeCount ?? invRaw.active),
+            draftCount: optNum(invRaw.draftCount ?? invRaw.drafts),
+            lowStockCount: optNum(invRaw.lowStockCount ?? invRaw.lowStock),
+            outOfStockCount: optNum(invRaw.outOfStockCount ?? invRaw.outOfStock),
+            unsyncedCount: optNum(invRaw.unsyncedCount ?? invRaw.unsynced),
+          }
+        : null,
+      orders: ordRaw
+        ? {
+            pendingFulfillment: optNum(
+              ordRaw.pendingFulfillment ?? ordRaw.open ?? ordRaw.pending
+            ),
+            todayCount: optNum(ordRaw.todayCount ?? ordRaw.today),
+            mtdCount: optNum(ordRaw.mtdCount ?? ordRaw.mtd),
+            mtdRevenue: optNum(ordRaw.mtdRevenue ?? ordRaw.revenueMtd),
+          }
+        : null,
+      channels,
+      alerts,
+    };
+
+    return { data: liveStats, error: null };
+  } catch (err) {
+    return { data: null, error: errMsg(err) };
+  }
+}
+
 export async function collectMerchant(
   config: ResolvedDashConfig
 ): Promise<ModuleResult<MerchantSummary>> {
@@ -1202,7 +1401,7 @@ export async function collectMerchant(
   const appUrlRaw = config.merchantAppUrl.trim();
   const appUrl = appUrlRaw && appUrlRaw !== storeUrl ? appUrlRaw : "";
 
-  const [storeProbe, appProbe, deploy] = await Promise.all([
+  const [storeProbe, appProbe, deploy, liveRes] = await Promise.all([
     storeUrl
       ? probeMerchantEndpoint("Storefront", storeUrl)
       : Promise.resolve(null),
@@ -1215,6 +1414,12 @@ export async function collectMerchant(
           config.merchantGithubToken
         )
       : Promise.resolve(null),
+    config.merchantSummaryUrl.trim()
+      ? fetchMerchantLiveStats(
+          config.merchantSummaryUrl,
+          config.merchantSummaryToken
+        )
+      : Promise.resolve({ data: null, error: null }),
   ]);
 
   return {
@@ -1225,6 +1430,8 @@ export async function collectMerchant(
       storeProbe,
       appProbe,
       deploy,
+      liveStats: liveRes.data,
+      liveStatsError: liveRes.error,
     },
     error: null,
     latencyMs: Date.now() - started,
