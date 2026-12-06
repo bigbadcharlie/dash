@@ -883,7 +883,9 @@ export function DashboardApp({
                         title={
                           svc.reachability === "online" && svc.latencyMs !== null
                             ? `${svc.url} · Online (${svc.latencyMs}ms)`
-                            : svc.url
+                            : svc.reachability === "offline" && svc.checkError
+                              ? `${svc.url} · Offline (${svc.checkError})`
+                              : svc.url
                         }
                       >
                         <div className="service-icon-box">
@@ -900,7 +902,11 @@ export function DashboardApp({
                         <div className="service-meta">
                           <span
                             className={`status-dot ${dotClass}`}
-                            title={svc.reachability}
+                            title={
+                              svc.reachability === "offline" && svc.checkError
+                                ? `Offline: ${svc.checkError}`
+                                : svc.reachability
+                            }
                           />
                           <ArrowUpRight size={13} className="service-ext" />
                         </div>

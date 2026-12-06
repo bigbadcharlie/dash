@@ -32,6 +32,7 @@ export interface ServiceLinkWithStatus extends ServiceLink {
   reachability: "online" | "offline" | "unchecked";
   latencyMs: number | null;
   statusCode: number | null;
+  checkError?: string | null;
 }
 
 export interface DashPublicSettings {

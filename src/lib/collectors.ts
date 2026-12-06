@@ -1,4 +1,4 @@
-import { requestJson, requestText, trimTrailingSlash } from "./http";
+import { probeHttpUrl, requestJson, trimTrailingSlash } from "./http";
 import {
   getPublicSettings,
   getResolvedConfig,
@@ -467,46 +467,20 @@ async function checkServiceLinks(): Promise<ServiceLinkWithStatus[]> {
           reachability: "unchecked",
           latencyMs: null,
           statusCode: null,
+          checkError: null,
         };
       }
-      try {
-        const res = await requestText(target, {
-          method: "HEAD",
-          timeoutMs: 2200,
-          allowInsecureTls: true,
-        });
-        // Any HTTP response < 500 (including 302 login redirects or 401 auth challenges) means host is alive
-        const alive = res.status > 0 && res.status < 500;
-        return {
-          ...link,
-          reachability: alive ? "online" : "offline",
-          latencyMs: res.latencyMs,
-          statusCode: res.status,
-        };
-      } catch {
-        // Some services reject HEAD; try lightweight GET once
-        try {
-          const res = await requestText(target, {
-            method: "GET",
-            timeoutMs: 2200,
-            allowInsecureTls: true,
-          });
-          const alive = res.status > 0 && res.status < 500;
-          return {
-            ...link,
-            reachability: alive ? "online" : "offline",
-            latencyMs: res.latencyMs,
-            statusCode: res.status,
-          };
-        } catch {
-          return {
-            ...link,
-            reachability: "offline",
-            latencyMs: null,
-            statusCode: null,
-          };
-        }
-      }
+      const res = await probeHttpUrl(target, {
+        timeoutMs: 3500,
+        allowInsecureTls: true,
+      });
+      return {
+        ...link,
+        reachability: res.ok ? "online" : "offline",
+        latencyMs: res.latencyMs,
+        statusCode: res.status,
+        checkError: res.error,
+      };
     })
   );
 }

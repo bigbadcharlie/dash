@@ -107,3 +107,94 @@ export async function requestJson<T>(
 export function trimTrailingSlash(url: string): string {
   return url.trim().replace(/\/+$/, "");
 }
+
+/**
+ * Lightweight HTTP/HTTPS reachability probe: issues a GET and resolves as soon
+ * as response headers arrive (avoiding HEAD 501 rejections on Proxmox pveproxy
+ * and avoiding body-download timeouts on large or streaming pages).
+ */
+export function probeHttpUrl(
+  urlStr: string,
+  options: { timeoutMs?: number; allowInsecureTls?: boolean } = {}
+): Promise<{
+  ok: boolean;
+  status: number | null;
+  latencyMs: number | null;
+  error: string | null;
+}> {
+  const { timeoutMs = 3500, allowInsecureTls = true } = options;
+
+  return new Promise((resolve) => {
+    let parsed: URL;
+    try {
+      parsed = new URL(urlStr);
+    } catch {
+      resolve({ ok: false, status: null, latencyMs: null, error: "Invalid URL" });
+      return;
+    }
+
+    let settled = false;
+    const finish = (result: {
+      ok: boolean;
+      status: number | null;
+      latencyMs: number | null;
+      error: string | null;
+    }) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+
+    const isHttps = parsed.protocol === "https:";
+    const mod = isHttps ? https : http;
+    const started = Date.now();
+
+    const req = mod.request(
+      parsed,
+      {
+        method: "GET",
+        headers: {
+          Accept: "*/*",
+          Connection: "close",
+          "User-Agent": "HomelabDash/1.0",
+        },
+        timeout: timeoutMs,
+        ...(isHttps ? { rejectUnauthorized: !allowInsecureTls } : {}),
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const latencyMs = Date.now() - started;
+        const ok = status > 0 && status < 500;
+        res.resume();
+        req.destroy();
+        finish({
+          ok,
+          status,
+          latencyMs,
+          error: ok ? null : `HTTP ${status}`,
+        });
+      }
+    );
+
+    req.on("timeout", () => {
+      req.destroy();
+      finish({
+        ok: false,
+        status: null,
+        latencyMs: null,
+        error: `Timed out (${timeoutMs}ms)`,
+      });
+    });
+
+    req.on("error", (err) => {
+      finish({
+        ok: false,
+        status: null,
+        latencyMs: null,
+        error: err.message || "Connection failed",
+      });
+    });
+
+    req.end();
+  });
+}
