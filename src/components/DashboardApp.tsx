@@ -1,0 +1,1309 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  Boxes,
+  Camera,
+  CheckCircle2,
+  Compass,
+  Container,
+  Database,
+  Eye,
+  EyeOff,
+  Globe,
+  Home,
+  LayoutDashboard,
+  Moon,
+  Plus,
+  RefreshCw,
+  Server,
+  Settings,
+  Shield,
+  Sun,
+  Terminal,
+  Tv,
+  Wallet,
+  Wrench,
+} from "lucide-react";
+import type {
+  DashboardPayload,
+  ServiceIconName,
+} from "@/lib/types";
+import { SettingsDrawer, type SettingsTab } from "./SettingsDrawer";
+import { SuiteBar } from "./SuiteBar";
+
+function formatMoney(value: number | null | undefined, symbol = "$"): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return "—";
+  }
+  const neg = value < 0 ? "-" : "";
+  return `${neg}${symbol}${Math.abs(value).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function formatCompactMoney(value: number, symbol = "$"): string {
+  const neg = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000) {
+    return `${neg}${symbol}${(abs / 1_000_000).toFixed(2)}M`;
+  }
+  if (abs >= 10_000) {
+    return `${neg}${symbol}${(abs / 1_000).toFixed(1)}k`;
+  }
+  return formatMoney(value, symbol);
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  let n = bytes;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i += 1;
+  }
+  return `${n >= 100 ? Math.round(n) : n.toFixed(1)} ${units[i]}`;
+}
+
+function formatUptime(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return "—";
+  const days = Math.floor(sec / 86400);
+  const hrs = Math.floor((sec % 86400) / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  if (days > 0) return `${days}d ${hrs}h`;
+  if (hrs > 0) return `${hrs}h ${mins}m`;
+  return `${mins}m`;
+}
+
+function formatDistance(km: number, unit: "mi" | "km"): string {
+  const val = unit === "mi" ? km * 0.621371 : km;
+  return `${Math.round(val).toLocaleString("en-US")} ${unit}`;
+}
+
+function getHostnameLabel(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return parsed.port ? `${parsed.hostname}:${parsed.port}` : parsed.hostname;
+  } catch {
+    return url;
+  }
+}
+
+function renderServiceIcon(name: ServiceIconName) {
+  switch (name) {
+    case "home":
+      return <Home size={16} />;
+    case "tv":
+      return <Tv size={16} />;
+    case "camera":
+      return <Camera size={16} />;
+    case "boxes":
+      return <Boxes size={16} />;
+    case "server":
+      return <Server size={16} />;
+    case "shield":
+      return <Shield size={16} />;
+    case "wrench":
+      return <Wrench size={16} />;
+    case "wallet":
+      return <Wallet size={16} />;
+    case "compass":
+      return <Compass size={16} />;
+    case "terminal":
+      return <Terminal size={16} />;
+    case "database":
+      return <Database size={16} />;
+    default:
+      return <Globe size={16} />;
+  }
+}
+
+function meterTone(pct: number, warnAt: number): "" | "warn" | "danger" {
+  if (pct >= Math.min(95, warnAt + 10)) return "danger";
+  if (pct >= warnAt) return "warn";
+  return "";
+}
+
+export function DashboardApp({
+  initialData,
+}: {
+  initialData: DashboardPayload;
+}) {
+  const [data, setData] = useState<DashboardPayload>(initialData);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [privacyBlur, setPrivacyBlur] = useState<boolean>(
+    initialData.settings.defaultPrivacyBlur
+  );
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("apps");
+  const [dockerFilter, setDockerFilter] = useState<"all" | "running" | "issues">("all");
+
+  // Sync saved theme & privacy preference from browser localStorage after hydration
+  useEffect(() => {
+    const syncPrefs = () => {
+      const storedTheme = window.localStorage.getItem("dash_theme");
+      if (storedTheme === "dark" || storedTheme === "light") {
+        setTheme(storedTheme);
+      } else if (
+        window.matchMedia &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches
+      ) {
+        setTheme("dark");
+      }
+      const savedPrivacy = window.localStorage.getItem("dash_privacy_blur");
+      if (savedPrivacy === "1" || savedPrivacy === "0") {
+        setPrivacyBlur(savedPrivacy === "1");
+      }
+    };
+    const frame = window.requestAnimationFrame(syncPrefs);
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  function toggleTheme() {
+    const next = theme === "light" ? "dark" : "light";
+    setTheme(next);
+    window.localStorage.setItem("dash_theme", next);
+  }
+
+  function togglePrivacy() {
+    setPrivacyBlur((prev) => {
+      const next = !prev;
+      window.localStorage.setItem("dash_privacy_blur", next ? "1" : "0");
+      return next;
+    });
+  }
+
+  const fetchDashboard = useCallback(async (forceRefresh = false) => {
+    if (forceRefresh) setRefreshing(true);
+    try {
+      const res = await fetch(
+        forceRefresh ? "/api/dashboard?refresh=1" : "/api/dashboard",
+        { cache: "no-store" }
+      );
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || `HTTP ${res.status}`);
+      }
+      const payload = (await res.json()) as DashboardPayload;
+      setData(payload);
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(
+        err instanceof Error ? err.message : "Failed to load dashboard"
+      );
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
+
+  // Auto-refresh interval
+  useEffect(() => {
+    const sec = data.settings.refreshIntervalSec ?? 60;
+    const id = window.setInterval(() => {
+      void fetchDashboard(false);
+    }, Math.max(15, sec) * 1000);
+    return () => window.clearInterval(id);
+  }, [data.settings.refreshIntervalSec, fetchDashboard]);
+
+  const now = new Date();
+  const hour = now.getHours();
+  const greetingPart =
+    hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const greetingLine = `${greetingPart} · ${now.toLocaleDateString("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+  })}`;
+
+  const syncTimeStr = data.generatedAt
+    ? new Date(data.generatedAt).toLocaleTimeString("en-US", {
+        hour: "numeric",
+        minute: "2-digit",
+      })
+    : "";
+
+  function openSettings(tab: SettingsTab) {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  }
+
+  const suiteUrls = {
+    dash: data.settings.dashPublicUrl || "http://dash.home.arpa",
+    budget: data.settings.budgetPublicUrl || "http://budget.home.arpa",
+    garage: data.settings.garagePublicUrl || "http://garage.home.arpa",
+    travel: data.settings.travelPublicUrl || "http://travel.home.arpa",
+  };
+
+  const budgetMod = data?.apps.budget;
+  const garageMod = data?.apps.garage;
+  const travelMod = data?.apps.travel;
+  const pveMod = data?.infra.proxmox;
+  const agMod = data?.infra.adguard;
+  const dockerMod = data?.infra.docker;
+
+  const allContainers = dockerMod.data?.containers || [];
+  const filteredContainers =
+    dockerFilter === "running"
+      ? allContainers.filter((c) => c.state === "running")
+      : dockerFilter === "issues"
+        ? allContainers.filter(
+            (c) => c.state !== "running" || c.health === "unhealthy"
+          )
+        : allContainers;
+
+  const connectedAppsCount = [budgetMod, garageMod, travelMod].filter(
+    (m) => m?.state === "ok"
+  ).length;
+
+  return (
+    <div className="dash-shell">
+      <SuiteBar urls={suiteUrls} />
+
+      <header className="topbar">
+        <div className="topbar-inner">
+          <div className="brand-wrap">
+            <div className="brand-mark" aria-hidden="true">
+              <LayoutDashboard size={19} />
+            </div>
+            <div>
+              <div className="brand-title-row">
+                <h1 className="brand-title">{data?.settings.title || "HomeHub"}</h1>
+                <span className="brand-greeting">{greetingLine}</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="topbar-controls">
+            {syncTimeStr && (
+              <span className="sync-stamp" title="Last refreshed">
+                Synced {syncTimeStr}
+              </span>
+            )}
+
+            <button
+              id="privacy-toggle-btn"
+              type="button"
+              className={`btn ${privacyBlur ? "btn-active-pill" : ""}`}
+              onClick={togglePrivacy}
+              title={
+                privacyBlur
+                  ? "Financial numbers blurred — click to reveal"
+                  : "Hide financial numbers"
+              }
+            >
+              {privacyBlur ? <EyeOff size={14} /> : <Eye size={14} />}
+              {privacyBlur ? "Private" : "Visible"}
+            </button>
+
+            <button
+              id="refresh-dash-btn"
+              type="button"
+              className="btn"
+              disabled={refreshing}
+              onClick={() => void fetchDashboard(true)}
+              title="Refresh all integrations now"
+            >
+              <RefreshCw size={14} className={refreshing ? "spin" : ""} />
+              Refresh
+            </button>
+
+            <button
+              id="theme-toggle-btn"
+              type="button"
+              className="btn btn-icon"
+              onClick={toggleTheme}
+              aria-label="Toggle light or dark theme"
+              title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
+            >
+              {theme === "light" ? <Moon size={15} /> : <Sun size={15} />}
+            </button>
+
+            <button
+              id="open-settings-btn"
+              type="button"
+              className="btn btn-primary"
+              onClick={() => openSettings("apps")}
+            >
+              <Settings size={14} />
+              Settings
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="dash-main">
+        {loadError && (
+          <div className="module-notice error">
+            <div className="module-notice-title">Unable to load dashboard</div>
+            <div className="module-notice-desc">{loadError}</div>
+          </div>
+        )}
+
+              {/* ===== Section 1: Daily "Needs Attention" Briefing ===== */}
+              <section className="section-block" aria-label="Daily Briefing">
+                {data.attention.length === 0 ? (
+                  <div className="briefing-nominal">
+                    <div className="briefing-nominal-left">
+                      <CheckCircle2 size={17} />
+                      <span>All clear — nothing needs your attention right now</span>
+                    </div>
+                    <div className="briefing-nominal-meta mono">
+                      <span>{connectedAppsCount}/3 apps synced</span>
+                      {pveMod?.state === "ok" && pveMod.data && (
+                        <span>
+                          PVE {pveMod.data.runningGuests}/{pveMod.data.totalGuests} guests
+                        </span>
+                      )}
+                      {dockerMod?.state === "ok" && dockerMod.data && (
+                        <span>
+                          Docker {dockerMod.data.running}/{dockerMod.data.total} up
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="briefing-card">
+                    <div className="briefing-header">
+                      <div className="briefing-header-title">
+                        <AlertTriangle
+                          size={15}
+                          style={{ color: "var(--status-warn)" }}
+                        />
+                        <span>Daily Briefing · Needs Attention</span>
+                        <span className="pill pill-warn">
+                          {data.attention.length} item
+                          {data.attention.length === 1 ? "" : "s"}
+                        </span>
+                      </div>
+                      <span className="mono" style={{ fontSize: 11.5, color: "var(--ink-muted)" }}>
+                        {connectedAppsCount}/3 apps synced
+                      </span>
+                    </div>
+                    <div className="briefing-list">
+                      {data.attention.map((item) => (
+                        <a
+                          key={item.id}
+                          href={item.href || "#"}
+                          className="attention-row"
+                        >
+                          <span className={`attention-dot ${item.severity}`} />
+                          <div className="attention-body">
+                            <div className="attention-top">
+                              <span className="attention-source">
+                                {item.sourceLabel}
+                              </span>
+                            </div>
+                            <div className="attention-title">{item.title}</div>
+                            <div className="attention-detail">{item.detail}</div>
+                          </div>
+                          <ArrowUpRight
+                            size={14}
+                            style={{ color: "var(--ink-muted)", flexShrink: 0 }}
+                          />
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {/* ===== Section 2: Personal Household Apps ===== */}
+              <section className="section-block" aria-label="Personal Apps">
+                <div className="section-header">
+                  <h2 className="section-title">Household Apps</h2>
+                </div>
+
+                <div className="apps-grid">
+                  {/* --- Budget Card --- */}
+                  <article className="card">
+                    <div className="card-head">
+                      <div className="card-title-group">
+                        <div className="app-badge budget">
+                          <Wallet size={17} />
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <h3 className="card-title">Budget</h3>
+                          <div className="card-sub">
+                            {budgetMod?.data
+                              ? budgetMod.data.currentPeriod.label
+                              : "Cash Flow & Net Worth"}
+                          </div>
+                        </div>
+                      </div>
+                      <a href={suiteUrls.budget} className="card-open-link">
+                        Open <ArrowUpRight size={13} />
+                      </a>
+                    </div>
+
+                    {budgetMod?.state === "ok" && budgetMod.data ? (
+                      <>
+                        {(() => {
+                          const b = budgetMod.data;
+                          const p = b.currentPeriod;
+                          const sym = b.currencySymbol || "$";
+                          const primaryVal =
+                            p.realSafeToSpend !== null
+                              ? p.realSafeToSpend
+                              : p.projectedEndingBalance;
+                          const primaryLabel =
+                            p.realSafeToSpend !== null
+                              ? "Safe to Spend"
+                              : "Projected Rollover";
+                          const cushion =
+                            p.realSafeToSpend !== null
+                              ? p.realCushionStatus
+                              : p.cushionStatus;
+                          const pillClass =
+                            cushion === "overdraft"
+                              ? "pill-danger"
+                              : cushion === "low"
+                                ? "pill-warn"
+                                : cushion === "healthy"
+                                  ? "pill-ok"
+                                  : "pill-neutral";
+                          const pillText =
+                            cushion === "overdraft"
+                              ? "Overdraft Risk"
+                              : cushion === "low"
+                                ? "Low Buffer"
+                                : cushion === "healthy"
+                                  ? "Healthy"
+                                  : "No Balance Set";
+
+                          return (
+                            <>
+                              <div className="kpi-row">
+                                <div>
+                                  <div className="kpi-label">{primaryLabel}</div>
+                                  <div
+                                    className={`kpi-value ${privacyBlur ? "privacy-blur" : ""}`}
+                                  >
+                                    {formatMoney(primaryVal, sym)}
+                                  </div>
+                                </div>
+                                <span className={`pill ${pillClass}`}>
+                                  {pillText}
+                                </span>
+                              </div>
+
+                              <div className="stat-strip">
+                                <div className="stat-tile">
+                                  <div className="stat-tile-label">
+                                    Unpaid Bills ({p.unpaidCount}/{p.billCount})
+                                  </div>
+                                  <div
+                                    className={`stat-tile-value ${privacyBlur ? "privacy-blur" : ""}`}
+                                  >
+                                    {formatMoney(p.remainingUnpaidExpenses, sym)}
+                                  </div>
+                                </div>
+                                <div className="stat-tile">
+                                  <div className="stat-tile-label">
+                                    Net Worth ({b.netWorth.accountCount} accts)
+                                  </div>
+                                  <div
+                                    className={`stat-tile-value ${privacyBlur ? "privacy-blur" : ""}`}
+                                  >
+                                    {formatCompactMoney(b.netWorth.netWorth, sym)}
+                                  </div>
+                                </div>
+                              </div>
+
+                              {p.upcomingUnpaid.length > 0 ? (
+                                <div className="mini-list">
+                                  {p.upcomingUnpaid.slice(0, 3).map((bill) => (
+                                    <div key={bill.id} className="mini-row">
+                                      <div className="mini-row-left">
+                                        <span className="mini-row-title">
+                                          {bill.name}
+                                        </span>
+                                        {bill.dueDay && (
+                                          <span className="mini-row-sub">
+                                            Due {bill.dueDay}
+                                            {bill.autopay ? " · Auto" : ""}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <span
+                                        className={`mini-row-right ${privacyBlur ? "privacy-blur" : ""}`}
+                                      >
+                                        {formatMoney(bill.amount, sym)}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="card-footer-note">
+                                  <span>All bills paid for {p.label}</span>
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </>
+                    ) : (
+                      <div
+                        className={`module-notice ${budgetMod?.state === "error" ? "error" : ""}`}
+                      >
+                        <div className="module-notice-title">
+                          {budgetMod?.state === "unconfigured"
+                            ? "Budget not connected"
+                            : "Unable to sync Budget"}
+                        </div>
+                        <div className="module-notice-desc">
+                          {budgetMod?.error ||
+                            "Configure Budget's internal URL in Settings."}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => openSettings("apps")}
+                        >
+                          Configure Budget
+                        </button>
+                      </div>
+                    )}
+                  </article>
+
+                  {/* --- GarageLog Card --- */}
+                  <article className="card">
+                    <div className="card-head">
+                      <div className="card-title-group">
+                        <div className="app-badge garage">
+                          <Wrench size={17} />
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <h3 className="card-title">GarageLog</h3>
+                          <div className="card-sub">
+                            {garageMod?.data
+                              ? `${garageMod.data.vehicleCount} vehicle${garageMod.data.vehicleCount === 1 ? "" : "s"} · ${garageMod.data.recordCount} logs`
+                              : "Vehicle Service Logbook"}
+                          </div>
+                        </div>
+                      </div>
+                      <a href={suiteUrls.garage} className="card-open-link">
+                        Open <ArrowUpRight size={13} />
+                      </a>
+                    </div>
+
+                    {garageMod?.state === "ok" && garageMod.data ? (
+                      <>
+                        {(() => {
+                          const g = garageMod.data;
+                          const allGood =
+                            g.overdueCount === 0 && g.dueSoonCount === 0;
+                          return (
+                            <>
+                              <div className="kpi-row">
+                                <div>
+                                  <div className="kpi-label">Service Alerts</div>
+                                  <div className="kpi-value">
+                                    {g.overdueCount + g.dueSoonCount}
+                                    <span className="kpi-unit">open</span>
+                                  </div>
+                                </div>
+                                {allGood ? (
+                                  <span className="pill pill-ok">All Caught Up</span>
+                                ) : (
+                                  <div style={{ display: "flex", gap: 6 }}>
+                                    {g.overdueCount > 0 && (
+                                      <span className="pill pill-danger">
+                                        {g.overdueCount} overdue
+                                      </span>
+                                    )}
+                                    {g.dueSoonCount > 0 && (
+                                      <span className="pill pill-warn">
+                                        {g.dueSoonCount} due soon
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              {g.alerts.length > 0 ? (
+                                <div className="mini-list">
+                                  {g.alerts.slice(0, 3).map((al) => (
+                                    <div key={al.id} className="mini-row">
+                                      <div className="mini-row-left">
+                                        <span
+                                          className={`status-dot ${al.urgency === "overdue" ? "danger" : "warn"}`}
+                                        />
+                                        <div style={{ minWidth: 0 }}>
+                                          <div className="mini-row-title">
+                                            {al.title}
+                                          </div>
+                                          <div className="mini-row-sub">
+                                            {al.vehicleName}
+                                            {al.detail ? ` · ${al.detail}` : ""}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="stat-strip">
+                                  <div className="stat-tile">
+                                    <div className="stat-tile-label">Fleet Size</div>
+                                    <div className="stat-tile-value">
+                                      {g.vehicleCount}
+                                    </div>
+                                  </div>
+                                  <div className="stat-tile">
+                                    <div className="stat-tile-label">Total Logged</div>
+                                    <div className="stat-tile-value">
+                                      {formatCompactMoney(
+                                        g.totalSpend,
+                                        g.currencySymbol
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="card-footer-note">
+                                {g.recentService ? (
+                                  <>
+                                    <span
+                                      style={{
+                                        whiteSpace: "nowrap",
+                                        overflow: "hidden",
+                                        textOverflow: "ellipsis",
+                                      }}
+                                    >
+                                      Last: <strong>{g.recentService.vehicleName}</strong> ·{" "}
+                                      {g.recentService.title}
+                                    </span>
+                                    <span className="mono" style={{ flexShrink: 0 }}>
+                                      {g.recentService.serviceDate}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <span>No maintenance records logged yet</span>
+                                )}
+                              </div>
+                            </>
+                          );
+                        })()}
+                      </>
+                    ) : (
+                      <div
+                        className={`module-notice ${garageMod?.state === "error" ? "error" : ""}`}
+                      >
+                        <div className="module-notice-title">
+                          {garageMod?.state === "unconfigured"
+                            ? "GarageLog not connected"
+                            : "Unable to sync GarageLog"}
+                        </div>
+                        <div className="module-notice-desc">
+                          {garageMod?.error ||
+                            "Configure GarageLog's internal URL in Settings."}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => openSettings("apps")}
+                        >
+                          Configure GarageLog
+                        </button>
+                      </div>
+                    )}
+                  </article>
+
+                  {/* --- PinAtlas Card --- */}
+                  <article className="card">
+                    <div className="card-head">
+                      <div className="card-title-group">
+                        <div className="app-badge travel">
+                          <Compass size={17} />
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <h3 className="card-title">
+                            {travelMod?.data?.atlasTitle || "PinAtlas"}
+                          </h3>
+                          <div className="card-sub">World Travel Push-Pin Atlas</div>
+                        </div>
+                      </div>
+                      <a href={suiteUrls.travel} className="card-open-link">
+                        Open <ArrowUpRight size={13} />
+                      </a>
+                    </div>
+
+                    {travelMod?.state === "ok" && travelMod.data ? (
+                      <>
+                        {(() => {
+                          const t = travelMod.data;
+                          return (
+                            <>
+                              <div className="kpi-row">
+                                <div>
+                                  <div className="kpi-label">Countries Visited</div>
+                                  <div className="kpi-value">
+                                    {t.countriesVisited}
+                                    <span className="kpi-unit">
+                                      / {t.worldTotalCountries}
+                                    </span>
+                                  </div>
+                                </div>
+                                <span className="pill pill-neutral mono">
+                                  {t.worldPct}% world
+                                </span>
+                              </div>
+
+                              <div className="meter-track">
+                                <div
+                                  className="meter-fill travel"
+                                  style={{ width: `${Math.max(2, t.worldPct)}%` }}
+                                />
+                              </div>
+
+                              <div className="stat-strip-3">
+                                <div className="stat-tile">
+                                  <div className="stat-tile-label">US States</div>
+                                  <div className="stat-tile-value">
+                                    {t.usStatesVisited}/{t.usStatesTotal}
+                                  </div>
+                                </div>
+                                <div className="stat-tile">
+                                  <div className="stat-tile-label">Trips</div>
+                                  <div className="stat-tile-value">{t.tripCount}</div>
+                                </div>
+                                <div className="stat-tile">
+                                  <div className="stat-tile-label">Airports</div>
+                                  <div className="stat-tile-value">
+                                    {t.airportCount}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="card-footer-note">
+                                {t.recentTrip ? (
+                                  <>
+                                    <span
+                                      style={{
+                                        whiteSpace: "nowrap",
+                                        overflow: "hidden",
+                                        textOverflow: "ellipsis",
+                                      }}
+                                    >
+                                      Latest: <strong>{t.recentTrip.name}</strong>
+                                    </span>
+                                    <span className="mono" style={{ flexShrink: 0 }}>
+                                      {t.totalTripDistanceKm > 0
+                                        ? formatDistance(
+                                            t.totalTripDistanceKm,
+                                            t.distanceUnit
+                                          )
+                                        : `${t.pinsWishlist} wishlist`}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <span>
+                                    {t.pinsVisited + t.pinsLived} places pinned ·{" "}
+                                    {t.pinsWishlist} on wishlist
+                                  </span>
+                                )}
+                              </div>
+                            </>
+                          );
+                        })()}
+                      </>
+                    ) : (
+                      <div
+                        className={`module-notice ${travelMod?.state === "error" ? "error" : ""}`}
+                      >
+                        <div className="module-notice-title">
+                          {travelMod?.state === "unconfigured"
+                            ? "PinAtlas not connected"
+                            : "Unable to sync PinAtlas"}
+                        </div>
+                        <div className="module-notice-desc">
+                          {travelMod?.error ||
+                            "Configure PinAtlas's internal URL in Settings."}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => openSettings("apps")}
+                        >
+                          Configure PinAtlas
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                </div>
+              </section>
+
+              {/* ===== Section 3: Homelab Quick-Launch Services ===== */}
+              <section className="section-block" aria-label="Homelab Services">
+                <div className="section-header">
+                  <h2 className="section-title">
+                    Homelab Services
+                    <span className="mono" style={{ fontWeight: 500 }}>
+                      · .home.arpa
+                    </span>
+                  </h2>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-ghost"
+                    onClick={() => openSettings("services")}
+                  >
+                    <Plus size={13} />
+                    Manage
+                  </button>
+                </div>
+
+                <div className="services-grid">
+                  {data.services.map((svc) => {
+                    const dotClass =
+                      svc.reachability === "online"
+                        ? "ok"
+                        : svc.reachability === "offline"
+                          ? "danger"
+                          : "muted";
+                    return (
+                      <a
+                        key={svc.id}
+                        href={svc.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="service-tile"
+                        title={
+                          svc.reachability === "online" && svc.latencyMs !== null
+                            ? `${svc.url} · Online (${svc.latencyMs}ms)`
+                            : svc.url
+                        }
+                      >
+                        <div className="service-icon-box">
+                          {renderServiceIcon(svc.icon)}
+                        </div>
+                        <div className="service-body">
+                          <div className="service-name-row">
+                            <span className="service-name">{svc.name}</span>
+                          </div>
+                          <div className="service-sub">
+                            {svc.subtitle || getHostnameLabel(svc.url)}
+                          </div>
+                        </div>
+                        <div className="service-meta">
+                          <span
+                            className={`status-dot ${dotClass}`}
+                            title={svc.reachability}
+                          />
+                          <ArrowUpRight size={13} className="service-ext" />
+                        </div>
+                      </a>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* ===== Section 4: Infrastructure Telemetry ===== */}
+              <section className="section-block" aria-label="Infrastructure">
+                <div className="section-header">
+                  <h2 className="section-title">Infrastructure Telemetry</h2>
+                </div>
+
+                <div className="infra-grid">
+                  {/* --- Proxmox VE Card --- */}
+                  <article className="card">
+                    <div className="card-head">
+                      <div className="card-title-group">
+                        <div className="app-badge infra">
+                          <Server size={17} />
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <h3 className="card-title">Proxmox VE</h3>
+                          <div className="card-sub mono">
+                            {pveMod?.data
+                              ? `${pveMod.data.node} · up ${formatUptime(pveMod.data.uptimeSec)}`
+                              : getHostnameLabel(data.settings.proxmoxUrl)}
+                          </div>
+                        </div>
+                      </div>
+                      <a
+                        href={data.settings.proxmoxUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="card-open-link"
+                      >
+                        Console <ArrowUpRight size={13} />
+                      </a>
+                    </div>
+
+                    {pveMod?.state === "ok" && pveMod.data ? (
+                      <>
+                        {(() => {
+                          const pve = pveMod.data;
+                          return (
+                            <>
+                              <div className="meter-list">
+                                <div className="meter-row">
+                                  <div className="meter-head">
+                                    <span className="meter-label">
+                                      CPU {pve.cpuCores > 0 ? `(${pve.cpuCores} threads)` : ""}
+                                    </span>
+                                    <span className="meter-val">{pve.cpuPct}%</span>
+                                  </div>
+                                  <div className="meter-track">
+                                    <div
+                                      className={`meter-fill ${meterTone(pve.cpuPct, data.settings.cpuWarnPct)}`}
+                                      style={{ width: `${Math.min(100, pve.cpuPct)}%` }}
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="meter-row">
+                                  <div className="meter-head">
+                                    <span className="meter-label">Memory</span>
+                                    <span className="meter-val">
+                                      {formatBytes(pve.memUsedBytes)} /{" "}
+                                      {formatBytes(pve.memTotalBytes)} ({pve.memPct}%)
+                                    </span>
+                                  </div>
+                                  <div className="meter-track">
+                                    <div
+                                      className={`meter-fill ${meterTone(pve.memPct, data.settings.ramWarnPct)}`}
+                                      style={{ width: `${Math.min(100, pve.memPct)}%` }}
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="meter-row">
+                                  <div className="meter-head">
+                                    <span className="meter-label">Root SSD</span>
+                                    <span className="meter-val">
+                                      {formatBytes(pve.diskUsedBytes)} /{" "}
+                                      {formatBytes(pve.diskTotalBytes)} ({pve.diskPct}%)
+                                    </span>
+                                  </div>
+                                  <div className="meter-track">
+                                    <div
+                                      className={`meter-fill ${meterTone(pve.diskPct, data.settings.diskWarnPct)}`}
+                                      style={{ width: `${Math.min(100, pve.diskPct)}%` }}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="guest-list">
+                                {pve.guests.map((g) => (
+                                  <div key={`${g.type}-${g.vmid}`} className="guest-row">
+                                    <div className="mini-row-left">
+                                      <span
+                                        className={`status-dot ${g.status === "running" ? "ok" : "warn"}`}
+                                      />
+                                      <span className="type-tag">
+                                        {g.type === "lxc" ? "LXC" : "VM"} {g.vmid}
+                                      </span>
+                                      <span className="mini-row-title">{g.name}</span>
+                                    </div>
+                                    <span className="mini-row-right">
+                                      {g.status === "running"
+                                        ? `${g.cpuPct}% · ${formatBytes(g.memUsedBytes)}`
+                                        : g.status}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </>
+                          );
+                        })()}
+                      </>
+                    ) : (
+                      <div
+                        className={`module-notice ${pveMod?.state === "error" ? "error" : ""}`}
+                      >
+                        <div className="module-notice-title">
+                          {pveMod?.state === "unconfigured"
+                            ? "Connect Proxmox VE"
+                            : "Proxmox VE error"}
+                        </div>
+                        <div className="module-notice-desc">
+                          {pveMod?.error ||
+                            "Add a read-only PVEAuditor API token in Settings."}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => openSettings("infra")}
+                        >
+                          Configure Proxmox
+                        </button>
+                      </div>
+                    )}
+                  </article>
+
+                  {/* --- AdGuard Home Card --- */}
+                  <article className="card">
+                    <div className="card-head">
+                      <div className="card-title-group">
+                        <div className="app-badge infra">
+                          <Shield size={17} />
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <h3 className="card-title">AdGuard Home</h3>
+                          <div className="card-sub mono">
+                            {getHostnameLabel(data.settings.adguardUrl)}
+                          </div>
+                        </div>
+                      </div>
+                      {agMod?.state === "ok" && agMod.data ? (
+                        <span
+                          className={`pill ${agMod.data.protectionEnabled ? "pill-ok" : "pill-warn"}`}
+                        >
+                          {agMod.data.protectionEnabled ? "Protected" : "Paused"}
+                        </span>
+                      ) : (
+                        <a
+                          href="http://dns.home.arpa"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="card-open-link"
+                        >
+                          Open <ArrowUpRight size={13} />
+                        </a>
+                      )}
+                    </div>
+
+                    {agMod?.state === "ok" && agMod.data ? (
+                      <>
+                        {(() => {
+                          const ag = agMod.data;
+                          return (
+                            <>
+                              <div className="kpi-row">
+                                <div>
+                                  <div className="kpi-label">DNS Queries (24h)</div>
+                                  <div className="kpi-value">
+                                    {ag.dnsQueries.toLocaleString("en-US")}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="meter-row">
+                                <div className="meter-head">
+                                  <span className="meter-label">Blocked</span>
+                                  <span className="meter-val">
+                                    {ag.blockedFiltering.toLocaleString("en-US")} (
+                                    {ag.blockedPct}%)
+                                  </span>
+                                </div>
+                                <div className="meter-track">
+                                  <div
+                                    className="meter-fill"
+                                    style={{
+                                      width: `${Math.min(100, ag.blockedPct)}%`,
+                                    }}
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="stat-strip">
+                                <div className="stat-tile">
+                                  <div className="stat-tile-label">Avg Latency</div>
+                                  <div className="stat-tile-value">
+                                    {ag.avgProcessingMs} ms
+                                  </div>
+                                </div>
+                                <div className="stat-tile">
+                                  <div className="stat-tile-label">Version</div>
+                                  <div className="stat-tile-value">
+                                    {ag.version || "—"}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="card-footer-note">
+                                <span>Split DNS: *.home.arpa</span>
+                                <a
+                                  href="http://dns.home.arpa"
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="card-open-link"
+                                  style={{ padding: "2px 6px" }}
+                                >
+                                  Admin <ArrowUpRight size={12} />
+                                </a>
+                              </div>
+                            </>
+                          );
+                        })()}
+                      </>
+                    ) : (
+                      <div
+                        className={`module-notice ${agMod?.state === "error" ? "error" : ""}`}
+                      >
+                        <div className="module-notice-title">
+                          {agMod?.state === "unconfigured"
+                            ? "Connect AdGuard Home"
+                            : "AdGuard Home error"}
+                        </div>
+                        <div className="module-notice-desc">
+                          {agMod?.error ||
+                            "Add your AdGuard Home credentials in Settings."}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => openSettings("infra")}
+                        >
+                          Configure AdGuard
+                        </button>
+                      </div>
+                    )}
+                  </article>
+
+                  {/* --- Docker Containers Card --- */}
+                  <article className="card">
+                    <div className="card-head">
+                      <div className="card-title-group">
+                        <div className="app-badge infra">
+                          <Container size={17} />
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <h3 className="card-title">Docker Containers</h3>
+                          <div className="card-sub">
+                            {dockerMod?.data
+                              ? `${dockerMod.data.running} running · ${dockerMod.data.stopped} stopped`
+                              : "VM 102 via read-only socket proxy"}
+                          </div>
+                        </div>
+                      </div>
+                      {dockerMod?.state === "ok" && dockerMod.data ? (
+                        <div className="filter-chips" role="tablist">
+                          {(["all", "running", "issues"] as const).map((f) => (
+                            <button
+                              key={f}
+                              type="button"
+                              className={`filter-chip ${dockerFilter === f ? "active" : ""}`}
+                              onClick={() => setDockerFilter(f)}
+                            >
+                              {f === "all"
+                                ? "All"
+                                : f === "running"
+                                  ? "Up"
+                                  : "Issues"}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <a
+                          href="http://dockge.home.arpa"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="card-open-link"
+                        >
+                          Dockge <ArrowUpRight size={13} />
+                        </a>
+                      )}
+                    </div>
+
+                    {dockerMod?.state === "ok" && dockerMod.data ? (
+                      <>
+                        {filteredContainers.length === 0 ? (
+                          <div className="module-notice">
+                            <div className="module-notice-title">
+                              {dockerFilter === "issues"
+                                ? "No container issues"
+                                : "No containers matched"}
+                            </div>
+                            <div className="module-notice-desc">
+                              {dockerFilter === "issues"
+                                ? "Every container on this host is running cleanly."
+                                : "Try switching the filter to All."}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="container-list">
+                            {filteredContainers.map((c) => {
+                              const dot =
+                                c.health === "unhealthy"
+                                  ? "danger"
+                                  : c.state === "running"
+                                    ? "ok"
+                                    : "warn";
+                              return (
+                                <div key={c.id} className="container-row">
+                                  <div className="mini-row-left">
+                                    <span className={`status-dot ${dot}`} />
+                                    <div style={{ minWidth: 0 }}>
+                                      <div className="mini-row-title">{c.name}</div>
+                                      <div className="mini-row-sub mono">
+                                        {c.image}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <span className="mini-row-right">
+                                    {c.status || c.state}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <div className="card-footer-note">
+                          <span>Read-only socket proxy</span>
+                          <a
+                            href="http://dockge.home.arpa"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="card-open-link"
+                            style={{ padding: "2px 6px" }}
+                          >
+                            Dockge <ArrowUpRight size={12} />
+                          </a>
+                        </div>
+                      </>
+                    ) : (
+                      <div
+                        className={`module-notice ${dockerMod?.state === "error" ? "error" : ""}`}
+                      >
+                        <div className="module-notice-title">
+                          {dockerMod?.state === "unconfigured"
+                            ? "Docker proxy disabled"
+                            : "Docker Socket Proxy unreachable"}
+                        </div>
+                        <div className="module-notice-desc">
+                          {dockerMod?.error ||
+                            "Start dash with docker compose up -d to attach the read-only socket proxy."}
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => openSettings("infra")}
+                        >
+                          Configure Docker
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                </div>
+              </section>
+      </main>
+
+      <SettingsDrawer
+        open={settingsOpen}
+        initialTab={settingsTab}
+        settings={data.settings}
+        onClose={() => setSettingsOpen(false)}
+        onSaved={async () => {
+          await fetchDashboard(true);
+        }}
+      />
+    </div>
+  );
+}

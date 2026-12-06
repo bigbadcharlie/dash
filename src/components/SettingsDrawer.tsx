@@ -1,0 +1,1032 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import {
+  CheckCircle2,
+  Loader2,
+  PlugZap,
+  Plus,
+  Save,
+  Trash2,
+  X,
+} from "lucide-react";
+import type {
+  DashPublicSettings,
+  ServiceCategory,
+  ServiceIconName,
+  ServiceLink,
+} from "@/lib/types";
+
+export type SettingsTab = "apps" | "infra" | "services" | "prefs";
+
+type TestTarget =
+  | "budget"
+  | "garage"
+  | "travel"
+  | "proxmox"
+  | "adguard"
+  | "docker";
+
+interface SettingsDrawerProps {
+  open: boolean;
+  initialTab?: SettingsTab;
+  settings: DashPublicSettings;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}
+
+interface TestStatus {
+  loading: boolean;
+  ok?: boolean;
+  message?: string;
+}
+
+const SERVICE_ICONS: Array<{ value: ServiceIconName; label: string }> = [
+  { value: "home", label: "Home" },
+  { value: "tv", label: "Media / TV" },
+  { value: "camera", label: "Camera" },
+  { value: "boxes", label: "Containers" },
+  { value: "server", label: "Server" },
+  { value: "shield", label: "DNS / Shield" },
+  { value: "globe", label: "Web / Globe" },
+  { value: "terminal", label: "Terminal" },
+  { value: "database", label: "Database" },
+  { value: "wallet", label: "Finance" },
+  { value: "wrench", label: "Tools" },
+  { value: "compass", label: "Travel" },
+];
+
+const SERVICE_CATEGORIES: Array<{ value: ServiceCategory; label: string }> = [
+  { value: "smart_home", label: "Smart Home" },
+  { value: "media", label: "Media" },
+  { value: "infrastructure", label: "Infrastructure" },
+  { value: "apps", label: "Apps" },
+  { value: "other", label: "Other" },
+];
+
+export function SettingsDrawer({
+  open,
+  initialTab = "apps",
+  settings,
+  onClose,
+  onSaved,
+}: SettingsDrawerProps) {
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [saving, setSaving] = useState(false);
+  const [saveNote, setSaveNote] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  // Settings form state
+  const [title, setTitle] = useState(settings.title);
+  const [subtitle, setSubtitle] = useState(settings.subtitle);
+  const [refreshIntervalSec, setRefreshIntervalSec] = useState(
+    settings.refreshIntervalSec
+  );
+  const [defaultPrivacyBlur, setDefaultPrivacyBlur] = useState(
+    settings.defaultPrivacyBlur
+  );
+  const [cpuWarnPct, setCpuWarnPct] = useState(settings.cpuWarnPct);
+  const [ramWarnPct, setRamWarnPct] = useState(settings.ramWarnPct);
+  const [diskWarnPct, setDiskWarnPct] = useState(settings.diskWarnPct);
+
+  const [dashPublicUrl, setDashPublicUrl] = useState(settings.dashPublicUrl);
+  const [budgetInternalUrl, setBudgetInternalUrl] = useState(
+    settings.budgetInternalUrl
+  );
+  const [budgetPublicUrl, setBudgetPublicUrl] = useState(
+    settings.budgetPublicUrl
+  );
+  const [budgetTokenInput, setBudgetTokenInput] = useState("");
+  const [clearBudgetToken, setClearBudgetToken] = useState(false);
+
+  const [garageInternalUrl, setGarageInternalUrl] = useState(
+    settings.garageInternalUrl
+  );
+  const [garagePublicUrl, setGaragePublicUrl] = useState(
+    settings.garagePublicUrl
+  );
+  const [travelInternalUrl, setTravelInternalUrl] = useState(
+    settings.travelInternalUrl
+  );
+  const [travelPublicUrl, setTravelPublicUrl] = useState(
+    settings.travelPublicUrl
+  );
+
+  const [proxmoxUrl, setProxmoxUrl] = useState(settings.proxmoxUrl);
+  const [proxmoxNode, setProxmoxNode] = useState(settings.proxmoxNode);
+  const [proxmoxTokenId, setProxmoxTokenId] = useState(settings.proxmoxTokenId);
+  const [proxmoxSecretInput, setProxmoxSecretInput] = useState("");
+  const [clearProxmoxSecret, setClearProxmoxSecret] = useState(false);
+  const [proxmoxAllowInsecureTls, setProxmoxAllowInsecureTls] = useState(
+    settings.proxmoxAllowInsecureTls
+  );
+
+  const [adguardUrl, setAdguardUrl] = useState(settings.adguardUrl);
+  const [adguardUsername, setAdguardUsername] = useState(
+    settings.adguardUsername
+  );
+  const [adguardPasswordInput, setAdguardPasswordInput] = useState("");
+  const [clearAdguardPassword, setClearAdguardPassword] = useState(false);
+
+  const [dockerProxyUrl, setDockerProxyUrl] = useState(settings.dockerProxyUrl);
+  const [dockerEnabled, setDockerEnabled] = useState(settings.dockerEnabled);
+
+  const [tests, setTests] = useState<Partial<Record<TestTarget, TestStatus>>>({});
+
+  // Services state
+  const [services, setServices] = useState<ServiceLink[]>([]);
+  const [servicesLoading, setServicesLoading] = useState(false);
+  const [newSvcName, setNewSvcName] = useState("");
+  const [newSvcSub, setNewSvcSub] = useState("");
+  const [newSvcUrl, setNewSvcUrl] = useState("http://");
+  const [newSvcCheckUrl, setNewSvcCheckUrl] = useState("");
+  const [newSvcCategory, setNewSvcCategory] =
+    useState<ServiceCategory>("infrastructure");
+  const [newSvcIcon, setNewSvcIcon] = useState<ServiceIconName>("globe");
+  const [addingService, setAddingService] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setTab(initialTab);
+    setSaveNote(null);
+    setSaveError(null);
+    setTests({});
+
+    setTitle(settings.title);
+    setSubtitle(settings.subtitle);
+    setRefreshIntervalSec(settings.refreshIntervalSec);
+    setDefaultPrivacyBlur(settings.defaultPrivacyBlur);
+    setCpuWarnPct(settings.cpuWarnPct);
+    setRamWarnPct(settings.ramWarnPct);
+    setDiskWarnPct(settings.diskWarnPct);
+
+    setDashPublicUrl(settings.dashPublicUrl);
+    setBudgetInternalUrl(settings.budgetInternalUrl);
+    setBudgetPublicUrl(settings.budgetPublicUrl);
+    setBudgetTokenInput("");
+    setClearBudgetToken(false);
+
+    setGarageInternalUrl(settings.garageInternalUrl);
+    setGaragePublicUrl(settings.garagePublicUrl);
+    setTravelInternalUrl(settings.travelInternalUrl);
+    setTravelPublicUrl(settings.travelPublicUrl);
+
+    setProxmoxUrl(settings.proxmoxUrl);
+    setProxmoxNode(settings.proxmoxNode);
+    setProxmoxTokenId(settings.proxmoxTokenId);
+    setProxmoxSecretInput("");
+    setClearProxmoxSecret(false);
+    setProxmoxAllowInsecureTls(settings.proxmoxAllowInsecureTls);
+
+    setAdguardUrl(settings.adguardUrl);
+    setAdguardUsername(settings.adguardUsername);
+    setAdguardPasswordInput("");
+    setClearAdguardPassword(false);
+
+    setDockerProxyUrl(settings.dockerProxyUrl);
+    setDockerEnabled(settings.dockerEnabled);
+  }, [open, initialTab, settings]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  async function loadServices() {
+    setServicesLoading(true);
+    try {
+      const res = await fetch("/api/services");
+      if (res.ok) {
+        const body = (await res.json()) as { services: ServiceLink[] };
+        setServices(body.services || []);
+      }
+    } finally {
+      setServicesLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (open && tab === "services") {
+      void loadServices();
+    }
+  }, [open, tab]);
+
+  if (!open) return null;
+
+  async function runTest(target: TestTarget) {
+    setTests((prev) => ({ ...prev, [target]: { loading: true } }));
+    try {
+      const res = await fetch("/api/settings/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target,
+          overrides: {
+            budgetInternalUrl,
+            budgetToken: budgetTokenInput || undefined,
+            garageInternalUrl,
+            travelInternalUrl,
+            proxmoxUrl,
+            proxmoxNode,
+            proxmoxTokenId,
+            proxmoxTokenSecret: proxmoxSecretInput || undefined,
+            proxmoxAllowInsecureTls,
+            adguardUrl,
+            adguardUsername,
+            adguardPassword: adguardPasswordInput || undefined,
+            dockerProxyUrl,
+          },
+        }),
+      });
+      const body = (await res.json()) as { ok: boolean; message: string };
+      setTests((prev) => ({
+        ...prev,
+        [target]: { loading: false, ok: body.ok, message: body.message },
+      }));
+    } catch (err) {
+      setTests((prev) => ({
+        ...prev,
+        [target]: {
+          loading: false,
+          ok: false,
+          message: err instanceof Error ? err.message : "Connection test failed",
+        },
+      }));
+    }
+  }
+
+  async function handleSaveSettings() {
+    setSaving(true);
+    setSaveNote(null);
+    setSaveError(null);
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          subtitle,
+          refreshIntervalSec: Number(refreshIntervalSec),
+          defaultPrivacyBlur,
+          cpuWarnPct: Number(cpuWarnPct),
+          ramWarnPct: Number(ramWarnPct),
+          diskWarnPct: Number(diskWarnPct),
+          dashPublicUrl,
+          budgetInternalUrl,
+          budgetPublicUrl,
+          budgetToken: budgetTokenInput,
+          clearBudgetToken,
+          garageInternalUrl,
+          garagePublicUrl,
+          travelInternalUrl,
+          travelPublicUrl,
+          proxmoxUrl,
+          proxmoxNode,
+          proxmoxTokenId,
+          proxmoxTokenSecret: proxmoxSecretInput,
+          clearProxmoxSecret,
+          proxmoxAllowInsecureTls,
+          adguardUrl,
+          adguardUsername,
+          adguardPassword: adguardPasswordInput,
+          clearAdguardPassword,
+          dockerProxyUrl,
+          dockerEnabled,
+        }),
+      });
+      if (!res.ok) {
+        const body = (await res.json()) as { error?: string };
+        throw new Error(body.error || "Failed to save settings");
+      }
+      setSaveNote("Settings saved");
+      await onSaved();
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : "Failed to save");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleAddService(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newSvcName.trim() || !newSvcUrl.trim()) return;
+    setAddingService(true);
+    try {
+      const res = await fetch("/api/services", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: newSvcName.trim(),
+          subtitle: newSvcSub.trim(),
+          url: newSvcUrl.trim(),
+          check_url: newSvcCheckUrl.trim() || null,
+          category: newSvcCategory,
+          icon: newSvcIcon,
+        }),
+      });
+      if (res.ok) {
+        setNewSvcName("");
+        setNewSvcSub("");
+        setNewSvcUrl("http://");
+        setNewSvcCheckUrl("");
+        await loadServices();
+        await onSaved();
+      }
+    } finally {
+      setAddingService(false);
+    }
+  }
+
+  async function handleToggleService(svc: ServiceLink) {
+    await fetch(`/api/services/${svc.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: !svc.enabled }),
+    });
+    await loadServices();
+    await onSaved();
+  }
+
+  async function handleDeleteService(id: number) {
+    await fetch(`/api/services/${id}`, { method: "DELETE" });
+    await loadServices();
+    await onSaved();
+  }
+
+  function renderTestBanner(target: TestTarget) {
+    const t = tests[target];
+    if (!t || t.loading || !t.message) return null;
+    return (
+      <div className={`test-result ${t.ok ? "ok" : "fail"}`}>{t.message}</div>
+    );
+  }
+
+  function renderTestButton(target: TestTarget) {
+    const loading = Boolean(tests[target]?.loading);
+    return (
+      <button
+        type="button"
+        className="btn btn-sm"
+        disabled={loading}
+        onClick={() => void runTest(target)}
+      >
+        {loading ? <Loader2 size={13} className="spin" /> : <PlugZap size={13} />}
+        Test
+      </button>
+    );
+  }
+
+  return (
+    <div
+      className="drawer-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Dashboard Settings"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="drawer-panel">
+        <div className="drawer-header">
+          <div>
+            <h2 className="drawer-title">Settings &amp; Integrations</h2>
+            <div className="field-hint">
+              Saved to local SQLite (<code>./data/dash.db</code>); overrides <code>.env</code>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-icon btn-ghost"
+            onClick={onClose}
+            aria-label="Close settings"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="drawer-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "apps"}
+            className={`drawer-tab ${tab === "apps" ? "active" : ""}`}
+            onClick={() => setTab("apps")}
+          >
+            Personal Apps
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "infra"}
+            className={`drawer-tab ${tab === "infra" ? "active" : ""}`}
+            onClick={() => setTab("infra")}
+          >
+            Infrastructure
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "services"}
+            className={`drawer-tab ${tab === "services" ? "active" : ""}`}
+            onClick={() => setTab("services")}
+          >
+            Quick Launch
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "prefs"}
+            className={`drawer-tab ${tab === "prefs" ? "active" : ""}`}
+            onClick={() => setTab("prefs")}
+          >
+            Preferences
+          </button>
+        </div>
+
+        <div className="drawer-body">
+          {tab === "apps" && (
+            <>
+              <div className="config-group">
+                <div className="config-group-head">
+                  <h3 className="config-group-title">Budget</h3>
+                  {renderTestButton("budget")}
+                </div>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-budget-internal">Internal URL (Docker DNS)</label>
+                    <input
+                      id="cfg-budget-internal"
+                      className="input mono"
+                      value={budgetInternalUrl}
+                      onChange={(e) => setBudgetInternalUrl(e.target.value)}
+                      placeholder="http://budget:3000"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-budget-public">Browser URL</label>
+                    <input
+                      id="cfg-budget-public"
+                      className="input mono"
+                      value={budgetPublicUrl}
+                      onChange={(e) => setBudgetPublicUrl(e.target.value)}
+                      placeholder="http://budget.home.arpa"
+                    />
+                  </div>
+                </div>
+                <div className="field">
+                  <label htmlFor="cfg-budget-token">
+                    Dashboard Token (optional — required if Budget passcode is on)
+                  </label>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input
+                      id="cfg-budget-token"
+                      type="password"
+                      className="input mono"
+                      value={budgetTokenInput}
+                      onChange={(e) => {
+                        setBudgetTokenInput(e.target.value);
+                        setClearBudgetToken(false);
+                      }}
+                      placeholder={
+                        settings.budgetTokenConfigured && !clearBudgetToken
+                          ? `Saved (${settings.budgetTokenPreview})`
+                          : "Matches DASHBOARD_TOKEN in Budget .env"
+                      }
+                    />
+                    {settings.budgetTokenConfigured && !clearBudgetToken && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger-text"
+                        onClick={() => {
+                          setClearBudgetToken(true);
+                          setBudgetTokenInput("");
+                        }}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {renderTestBanner("budget")}
+              </div>
+
+              <div className="config-group">
+                <div className="config-group-head">
+                  <h3 className="config-group-title">GarageLog</h3>
+                  {renderTestButton("garage")}
+                </div>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-garage-internal">Internal URL (Docker DNS)</label>
+                    <input
+                      id="cfg-garage-internal"
+                      className="input mono"
+                      value={garageInternalUrl}
+                      onChange={(e) => setGarageInternalUrl(e.target.value)}
+                      placeholder="http://garage:3000"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-garage-public">Browser URL</label>
+                    <input
+                      id="cfg-garage-public"
+                      className="input mono"
+                      value={garagePublicUrl}
+                      onChange={(e) => setGaragePublicUrl(e.target.value)}
+                      placeholder="http://garage.home.arpa"
+                    />
+                  </div>
+                </div>
+                {renderTestBanner("garage")}
+              </div>
+
+              <div className="config-group">
+                <div className="config-group-head">
+                  <h3 className="config-group-title">PinAtlas (Travel)</h3>
+                  {renderTestButton("travel")}
+                </div>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-travel-internal">Internal URL (Docker DNS)</label>
+                    <input
+                      id="cfg-travel-internal"
+                      className="input mono"
+                      value={travelInternalUrl}
+                      onChange={(e) => setTravelInternalUrl(e.target.value)}
+                      placeholder="http://travel:3000"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-travel-public">Browser URL</label>
+                    <input
+                      id="cfg-travel-public"
+                      className="input mono"
+                      value={travelPublicUrl}
+                      onChange={(e) => setTravelPublicUrl(e.target.value)}
+                      placeholder="http://travel.home.arpa"
+                    />
+                  </div>
+                </div>
+                {renderTestBanner("travel")}
+              </div>
+            </>
+          )}
+
+          {tab === "infra" && (
+            <>
+              <div className="config-group">
+                <div className="config-group-head">
+                  <h3 className="config-group-title">Proxmox VE</h3>
+                  {renderTestButton("proxmox")}
+                </div>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-pve-url">Proxmox URL</label>
+                    <input
+                      id="cfg-pve-url"
+                      className="input mono"
+                      value={proxmoxUrl}
+                      onChange={(e) => setProxmoxUrl(e.target.value)}
+                      placeholder="https://192.168.86.50:8006"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-pve-node">Node Name</label>
+                    <input
+                      id="cfg-pve-node"
+                      className="input mono"
+                      value={proxmoxNode}
+                      onChange={(e) => setProxmoxNode(e.target.value)}
+                      placeholder="pve"
+                    />
+                  </div>
+                </div>
+                <div className="field">
+                  <label htmlFor="cfg-pve-token-id">
+                    API Token ID (e.g. <code>dash@pve!readonly</code>)
+                  </label>
+                  <input
+                    id="cfg-pve-token-id"
+                    className="input mono"
+                    value={proxmoxTokenId}
+                    onChange={(e) => setProxmoxTokenId(e.target.value)}
+                    placeholder="dash@pve!readonly"
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="cfg-pve-secret">API Token Secret</label>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input
+                      id="cfg-pve-secret"
+                      type="password"
+                      className="input mono"
+                      value={proxmoxSecretInput}
+                      onChange={(e) => {
+                        setProxmoxSecretInput(e.target.value);
+                        setClearProxmoxSecret(false);
+                      }}
+                      placeholder={
+                        settings.proxmoxSecretConfigured && !clearProxmoxSecret
+                          ? `Saved (${settings.proxmoxSecretPreview})`
+                          : "UUID secret from Proxmox Datacenter → API Tokens"
+                      }
+                    />
+                    {settings.proxmoxSecretConfigured && !clearProxmoxSecret && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger-text"
+                        onClick={() => {
+                          setClearProxmoxSecret(true);
+                          setProxmoxSecretInput("");
+                        }}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <label className="toggle-row">
+                  <span>Allow self-signed HTTPS certificate (Proxmox default)</span>
+                  <input
+                    type="checkbox"
+                    checked={proxmoxAllowInsecureTls}
+                    onChange={(e) => setProxmoxAllowInsecureTls(e.target.checked)}
+                  />
+                </label>
+                {renderTestBanner("proxmox")}
+              </div>
+
+              <div className="config-group">
+                <div className="config-group-head">
+                  <h3 className="config-group-title">AdGuard Home</h3>
+                  {renderTestButton("adguard")}
+                </div>
+                <div className="field">
+                  <label htmlFor="cfg-ag-url">AdGuard Home URL</label>
+                  <input
+                    id="cfg-ag-url"
+                    className="input mono"
+                    value={adguardUrl}
+                    onChange={(e) => setAdguardUrl(e.target.value)}
+                    placeholder="http://192.168.86.51"
+                  />
+                </div>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-ag-user">Username</label>
+                    <input
+                      id="cfg-ag-user"
+                      className="input"
+                      value={adguardUsername}
+                      onChange={(e) => setAdguardUsername(e.target.value)}
+                      placeholder="admin"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-ag-pass">Password</label>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <input
+                        id="cfg-ag-pass"
+                        type="password"
+                        className="input"
+                        value={adguardPasswordInput}
+                        onChange={(e) => {
+                          setAdguardPasswordInput(e.target.value);
+                          setClearAdguardPassword(false);
+                        }}
+                        placeholder={
+                          settings.adguardPasswordConfigured && !clearAdguardPassword
+                            ? "•••••••• (saved)"
+                            : "AdGuard password"
+                        }
+                      />
+                      {settings.adguardPasswordConfigured && !clearAdguardPassword && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger-text"
+                          onClick={() => {
+                            setClearAdguardPassword(true);
+                            setAdguardPasswordInput("");
+                          }}
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                {renderTestBanner("adguard")}
+              </div>
+
+              <div className="config-group">
+                <div className="config-group-head">
+                  <h3 className="config-group-title">Docker Socket Proxy (Read-Only)</h3>
+                  {renderTestButton("docker")}
+                </div>
+                <label className="toggle-row">
+                  <span>Show live Docker container status</span>
+                  <input
+                    type="checkbox"
+                    checked={dockerEnabled}
+                    onChange={(e) => setDockerEnabled(e.target.checked)}
+                  />
+                </label>
+                <div className="field">
+                  <label htmlFor="cfg-docker-url">Proxy Endpoint</label>
+                  <input
+                    id="cfg-docker-url"
+                    className="input mono"
+                    value={dockerProxyUrl}
+                    onChange={(e) => setDockerProxyUrl(e.target.value)}
+                    placeholder="http://docker-socket-proxy:2375"
+                  />
+                  <span className="field-hint">
+                    Bundled automatically in <code>docker-compose.yml</code> on an internal-only network.
+                  </span>
+                </div>
+                {renderTestBanner("docker")}
+              </div>
+            </>
+          )}
+
+          {tab === "services" && (
+            <>
+              <form className="config-group" onSubmit={handleAddService}>
+                <h3 className="config-group-title">Add Quick-Launch Service</h3>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="new-svc-name">Name</label>
+                    <input
+                      id="new-svc-name"
+                      className="input"
+                      required
+                      value={newSvcName}
+                      onChange={(e) => setNewSvcName(e.target.value)}
+                      placeholder="Home Assistant"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="new-svc-sub">Short Description</label>
+                    <input
+                      id="new-svc-sub"
+                      className="input"
+                      value={newSvcSub}
+                      onChange={(e) => setNewSvcSub(e.target.value)}
+                      placeholder="Smart home & cameras"
+                    />
+                  </div>
+                </div>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="new-svc-url">Browser URL</label>
+                    <input
+                      id="new-svc-url"
+                      className="input mono"
+                      required
+                      value={newSvcUrl}
+                      onChange={(e) => setNewSvcUrl(e.target.value)}
+                      placeholder="http://ha.home.arpa"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="new-svc-check">Health Check URL (optional)</label>
+                    <input
+                      id="new-svc-check"
+                      className="input mono"
+                      value={newSvcCheckUrl}
+                      onChange={(e) => setNewSvcCheckUrl(e.target.value)}
+                      placeholder="http://192.168.86.52:8123"
+                    />
+                  </div>
+                </div>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="new-svc-cat">Category</label>
+                    <select
+                      id="new-svc-cat"
+                      className="select"
+                      value={newSvcCategory}
+                      onChange={(e) =>
+                        setNewSvcCategory(e.target.value as ServiceCategory)
+                      }
+                    >
+                      {SERVICE_CATEGORIES.map((c) => (
+                        <option key={c.value} value={c.value}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="new-svc-icon">Icon</label>
+                    <select
+                      id="new-svc-icon"
+                      className="select"
+                      value={newSvcIcon}
+                      onChange={(e) =>
+                        setNewSvcIcon(e.target.value as ServiceIconName)
+                      }
+                    >
+                      {SERVICE_ICONS.map((ic) => (
+                        <option key={ic.value} value={ic.value}>
+                          {ic.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <button
+                    type="submit"
+                    className="btn btn-primary btn-sm"
+                    disabled={addingService}
+                  >
+                    <Plus size={14} />
+                    {addingService ? "Adding…" : "Add Service"}
+                  </button>
+                </div>
+              </form>
+
+              <div className="config-group">
+                <h3 className="config-group-title">Configured Services</h3>
+                {servicesLoading ? (
+                  <div className="field-hint">Loading services…</div>
+                ) : services.length === 0 ? (
+                  <div className="field-hint">No services configured yet.</div>
+                ) : (
+                  <div className="mini-list">
+                    {services.map((svc) => (
+                      <div key={svc.id} className="mini-row">
+                        <div className="mini-row-left">
+                          <input
+                            type="checkbox"
+                            checked={svc.enabled}
+                            onChange={() => void handleToggleService(svc)}
+                            aria-label={`Enable ${svc.name}`}
+                          />
+                          <div style={{ minWidth: 0 }}>
+                            <div className="mini-row-title">{svc.name}</div>
+                            <div className="mini-row-sub mono">{svc.url}</div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-icon btn-sm btn-ghost btn-danger-text"
+                          onClick={() => void handleDeleteService(svc.id)}
+                          title={`Delete ${svc.name}`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+
+          {tab === "prefs" && (
+            <>
+              <div className="config-group">
+                <h3 className="config-group-title">General</h3>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-title">Dashboard Name</label>
+                    <input
+                      id="cfg-title"
+                      className="input"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-dash-url">Dash Public URL</label>
+                    <input
+                      id="cfg-dash-url"
+                      className="input mono"
+                      value={dashPublicUrl}
+                      onChange={(e) => setDashPublicUrl(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="field">
+                  <label htmlFor="cfg-subtitle">Subtitle</label>
+                  <input
+                    id="cfg-subtitle"
+                    className="input"
+                    value={subtitle}
+                    onChange={(e) => setSubtitle(e.target.value)}
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="cfg-refresh">Auto-Refresh Interval (seconds)</label>
+                  <input
+                    id="cfg-refresh"
+                    type="number"
+                    min={15}
+                    max={600}
+                    className="input mono"
+                    value={refreshIntervalSec}
+                    onChange={(e) => setRefreshIntervalSec(Number(e.target.value))}
+                  />
+                </div>
+                <label className="toggle-row">
+                  <span>Blur financial balances on page load by default</span>
+                  <input
+                    type="checkbox"
+                    checked={defaultPrivacyBlur}
+                    onChange={(e) => setDefaultPrivacyBlur(e.target.checked)}
+                  />
+                </label>
+              </div>
+
+              <div className="config-group">
+                <h3 className="config-group-title">Proxmox Alert Thresholds (%)</h3>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-cpu-warn">CPU Warning %</label>
+                    <input
+                      id="cfg-cpu-warn"
+                      type="number"
+                      min={50}
+                      max={99}
+                      className="input mono"
+                      value={cpuWarnPct}
+                      onChange={(e) => setCpuWarnPct(Number(e.target.value))}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-ram-warn">RAM Warning %</label>
+                    <input
+                      id="cfg-ram-warn"
+                      type="number"
+                      min={50}
+                      max={99}
+                      className="input mono"
+                      value={ramWarnPct}
+                      onChange={(e) => setRamWarnPct(Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+                <div className="field">
+                  <label htmlFor="cfg-disk-warn">SSD Disk Warning %</label>
+                  <input
+                    id="cfg-disk-warn"
+                    type="number"
+                    min={50}
+                    max={99}
+                    className="input mono"
+                    value={diskWarnPct}
+                    onChange={(e) => setDiskWarnPct(Number(e.target.value))}
+                  />
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="drawer-footer">
+          <div style={{ fontSize: 12.5 }}>
+            {saveError && (
+              <span style={{ color: "var(--status-danger)" }}>{saveError}</span>
+            )}
+            {saveNote && !saveError && (
+              <span
+                style={{
+                  color: "var(--status-ok)",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 5,
+                }}
+              >
+                <CheckCircle2 size={14} />
+                {saveNote}
+              </span>
+            )}
+          </div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button type="button" className="btn" onClick={onClose}>
+              Close
+            </button>
+            {tab !== "services" && (
+              <button
+                type="button"
+                id="save-settings-btn"
+                className="btn btn-primary"
+                disabled={saving}
+                onClick={() => void handleSaveSettings()}
+              >
+                {saving ? <Loader2 size={14} className="spin" /> : <Save size={14} />}
+                Save Changes
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

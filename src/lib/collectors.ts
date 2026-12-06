@@ -1,0 +1,732 @@
+import { requestJson, requestText, trimTrailingSlash } from "./http";
+import {
+  getPublicSettings,
+  getResolvedConfig,
+  listServiceLinks,
+} from "./settings";
+import type {
+  AdGuardSummary,
+  AttentionItem,
+  BudgetSummary,
+  DashboardPayload,
+  DockerContainerItem,
+  DockerSummary,
+  GarageSummary,
+  ModuleResult,
+  ProxmoxGuest,
+  ProxmoxSummary,
+  ResolvedDashConfig,
+  ServiceLinkWithStatus,
+  TravelSummary,
+} from "./types";
+
+const CACHE_TTL_MS = 15_000;
+
+declare global {
+  var __dashCache:
+    | { payload: DashboardPayload; expiresAt: number }
+    | undefined;
+}
+
+export function invalidateDashboardCache(): void {
+  globalThis.__dashCache = undefined;
+}
+
+function errMsg(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  return String(err);
+}
+
+export async function collectBudget(
+  config: ResolvedDashConfig
+): Promise<ModuleResult<BudgetSummary>> {
+  const fetchedAt = new Date().toISOString();
+  const base = trimTrailingSlash(config.budgetInternalUrl);
+  if (!base) {
+    return {
+      state: "unconfigured",
+      data: null,
+      error: "Budget internal URL not configured.",
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+  try {
+    const headers: Record<string, string> = {};
+    if (config.budgetToken) {
+      headers["x-dashboard-token"] = config.budgetToken;
+    }
+    const { data, latencyMs } = await requestJson<BudgetSummary>(
+      `${base}/api/summary`,
+      { headers, timeoutMs: 4000 }
+    );
+    return { state: "ok", data, error: null, latencyMs, fetchedAt };
+  } catch (err) {
+    return {
+      state: "error",
+      data: null,
+      error: errMsg(err),
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+}
+
+export async function collectGarage(
+  config: ResolvedDashConfig
+): Promise<ModuleResult<GarageSummary>> {
+  const fetchedAt = new Date().toISOString();
+  const base = trimTrailingSlash(config.garageInternalUrl);
+  if (!base) {
+    return {
+      state: "unconfigured",
+      data: null,
+      error: "GarageLog internal URL not configured.",
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+  try {
+    const { data, latencyMs } = await requestJson<GarageSummary>(
+      `${base}/api/summary`,
+      { timeoutMs: 4000 }
+    );
+    return { state: "ok", data, error: null, latencyMs, fetchedAt };
+  } catch (err) {
+    return {
+      state: "error",
+      data: null,
+      error: errMsg(err),
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+}
+
+export async function collectTravel(
+  config: ResolvedDashConfig
+): Promise<ModuleResult<TravelSummary>> {
+  const fetchedAt = new Date().toISOString();
+  const base = trimTrailingSlash(config.travelInternalUrl);
+  if (!base) {
+    return {
+      state: "unconfigured",
+      data: null,
+      error: "PinAtlas internal URL not configured.",
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+  try {
+    const { data, latencyMs } = await requestJson<TravelSummary>(
+      `${base}/api/summary`,
+      { timeoutMs: 4000 }
+    );
+    return { state: "ok", data, error: null, latencyMs, fetchedAt };
+  } catch (err) {
+    return {
+      state: "error",
+      data: null,
+      error: errMsg(err),
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+}
+
+interface PveStatusResponse {
+  data?: {
+    cpu?: number;
+    uptime?: number;
+    loadavg?: [string | number, string | number, string | number];
+    pveversion?: string;
+    cpuinfo?: { cpus?: number };
+    memory?: { used?: number; total?: number };
+    rootfs?: { used?: number; total?: number };
+  };
+}
+
+interface PveGuestRaw {
+  vmid: number;
+  name?: string;
+  status?: string;
+  cpu?: number;
+  mem?: number;
+  maxmem?: number;
+  uptime?: number;
+  template?: number;
+}
+
+interface PveNodesResponse {
+  data?: Array<{ node: string; status?: string }>;
+}
+
+export async function collectProxmox(
+  config: ResolvedDashConfig
+): Promise<ModuleResult<ProxmoxSummary>> {
+  const fetchedAt = new Date().toISOString();
+  const base = trimTrailingSlash(config.proxmoxUrl);
+  const tokenId = config.proxmoxTokenId.trim();
+  const tokenSecret = config.proxmoxTokenSecret?.trim();
+
+  if (!base || !tokenId || !tokenSecret) {
+    return {
+      state: "unconfigured",
+      data: null,
+      error:
+        "Add a read-only Proxmox API Token ID & Secret in Settings to view host telemetry.",
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+
+  const headers = {
+    Authorization: `PVEAPIToken=${tokenId}=${tokenSecret}`,
+  };
+  const opts = {
+    headers,
+    timeoutMs: 5000,
+    allowInsecureTls: config.proxmoxAllowInsecureTls,
+  };
+
+  try {
+    let nodeName = config.proxmoxNode.trim();
+    const started = Date.now();
+
+    if (!nodeName) {
+      const nodesRes = await requestJson<PveNodesResponse>(
+        `${base}/api2/json/nodes`,
+        opts
+      );
+      nodeName = nodesRes.data.data?.[0]?.node || "pve";
+    }
+
+    const [statusRes, qemuRes, lxcRes] = await Promise.all([
+      requestJson<PveStatusResponse>(
+        `${base}/api2/json/nodes/${encodeURIComponent(nodeName)}/status`,
+        opts
+      ),
+      requestJson<{ data?: PveGuestRaw[] }>(
+        `${base}/api2/json/nodes/${encodeURIComponent(nodeName)}/qemu`,
+        opts
+      ).catch(() => ({ data: { data: [] as PveGuestRaw[] } })),
+      requestJson<{ data?: PveGuestRaw[] }>(
+        `${base}/api2/json/nodes/${encodeURIComponent(nodeName)}/lxc`,
+        opts
+      ).catch(() => ({ data: { data: [] as PveGuestRaw[] } })),
+    ]);
+
+    const s = statusRes.data.data || {};
+    const memUsed = Number(s.memory?.used) || 0;
+    const memTotal = Number(s.memory?.total) || 0;
+    const diskUsed = Number(s.rootfs?.used) || 0;
+    const diskTotal = Number(s.rootfs?.total) || 0;
+
+    const toGuest = (raw: PveGuestRaw, type: "qemu" | "lxc"): ProxmoxGuest => ({
+      vmid: Number(raw.vmid),
+      name: raw.name || `${type.toUpperCase()} ${raw.vmid}`,
+      type,
+      status: raw.status || "unknown",
+      cpuPct: Math.round((Number(raw.cpu) || 0) * 1000) / 10,
+      memUsedBytes: Number(raw.mem) || 0,
+      memTotalBytes: Number(raw.maxmem) || 0,
+      uptimeSec: Number(raw.uptime) || 0,
+    });
+
+    const guests: ProxmoxGuest[] = [
+      ...(qemuRes.data.data || [])
+        .filter((g) => !g.template)
+        .map((g) => toGuest(g, "qemu")),
+      ...(lxcRes.data.data || [])
+        .filter((g) => !g.template)
+        .map((g) => toGuest(g, "lxc")),
+    ].sort((a, b) => a.vmid - b.vmid);
+
+    const loadRaw = s.loadavg;
+    const loadAvg: [number, number, number] | null =
+      Array.isArray(loadRaw) && loadRaw.length >= 3
+        ? [Number(loadRaw[0]) || 0, Number(loadRaw[1]) || 0, Number(loadRaw[2]) || 0]
+        : null;
+
+    const data: ProxmoxSummary = {
+      node: nodeName,
+      pveVersion: s.pveversion || null,
+      uptimeSec: Number(s.uptime) || 0,
+      cpuPct: Math.round((Number(s.cpu) || 0) * 1000) / 10,
+      cpuCores: Number(s.cpuinfo?.cpus) || 0,
+      loadAvg,
+      memUsedBytes: memUsed,
+      memTotalBytes: memTotal,
+      memPct: memTotal > 0 ? Math.round((memUsed / memTotal) * 1000) / 10 : 0,
+      diskUsedBytes: diskUsed,
+      diskTotalBytes: diskTotal,
+      diskPct: diskTotal > 0 ? Math.round((diskUsed / diskTotal) * 1000) / 10 : 0,
+      guests,
+      runningGuests: guests.filter((g) => g.status === "running").length,
+      totalGuests: guests.length,
+    };
+
+    return {
+      state: "ok",
+      data,
+      error: null,
+      latencyMs: Date.now() - started,
+      fetchedAt,
+    };
+  } catch (err) {
+    return {
+      state: "error",
+      data: null,
+      error: errMsg(err),
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+}
+
+interface AdGuardStatusRaw {
+  protection_enabled?: boolean;
+  running?: boolean;
+  version?: string;
+}
+
+interface AdGuardStatsRaw {
+  num_dns_queries?: number;
+  num_blocked_filtering?: number;
+  avg_processing_time?: number;
+  num_replaced_safebrowsing?: number;
+  num_replaced_parental?: number;
+}
+
+export async function collectAdGuard(
+  config: ResolvedDashConfig
+): Promise<ModuleResult<AdGuardSummary>> {
+  const fetchedAt = new Date().toISOString();
+  const base = trimTrailingSlash(config.adguardUrl);
+  const username = config.adguardUsername.trim();
+  const password = config.adguardPassword?.trim();
+
+  if (!base || !username || !password) {
+    return {
+      state: "unconfigured",
+      data: null,
+      error:
+        "Add your AdGuard Home URL, username, and password in Settings to view DNS metrics.",
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+
+  const basic = Buffer.from(`${username}:${password}`, "utf8").toString("base64");
+  const opts = {
+    headers: { Authorization: `Basic ${basic}` },
+    timeoutMs: 4500,
+    allowInsecureTls: true,
+  };
+
+  try {
+    const started = Date.now();
+    const [statusRes, statsRes] = await Promise.all([
+      requestJson<AdGuardStatusRaw>(`${base}/control/status`, opts),
+      requestJson<AdGuardStatsRaw>(`${base}/control/stats`, opts),
+    ]);
+
+    const queries = Number(statsRes.data.num_dns_queries) || 0;
+    const blocked = Number(statsRes.data.num_blocked_filtering) || 0;
+    const blockedPct =
+      queries > 0 ? Math.round((blocked / queries) * 1000) / 10 : 0;
+    const avgSec = Number(statsRes.data.avg_processing_time) || 0;
+
+    const data: AdGuardSummary = {
+      protectionEnabled: Boolean(statusRes.data.protection_enabled),
+      running: statusRes.data.running !== false,
+      version: statusRes.data.version || null,
+      dnsQueries: queries,
+      blockedFiltering: blocked,
+      blockedPct,
+      avgProcessingMs: Math.round(avgSec * 10000) / 10,
+      replacedSafebrowsing: Number(statsRes.data.num_replaced_safebrowsing) || 0,
+      replacedParental: Number(statsRes.data.num_replaced_parental) || 0,
+    };
+
+    return {
+      state: "ok",
+      data,
+      error: null,
+      latencyMs: Date.now() - started,
+      fetchedAt,
+    };
+  } catch (err) {
+    return {
+      state: "error",
+      data: null,
+      error: errMsg(err),
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+}
+
+interface DockerRawContainer {
+  Id: string;
+  Names?: string[];
+  Image?: string;
+  State?: string;
+  Status?: string;
+  Created?: number;
+}
+
+function parseContainerHealth(status: string): DockerContainerItem["health"] {
+  const lower = status.toLowerCase();
+  if (lower.includes("(unhealthy)")) return "unhealthy";
+  if (lower.includes("(health: starting)")) return "starting";
+  if (lower.includes("(healthy)")) return "healthy";
+  return "none";
+}
+
+export async function collectDocker(
+  config: ResolvedDashConfig
+): Promise<ModuleResult<DockerSummary>> {
+  const fetchedAt = new Date().toISOString();
+  const base = trimTrailingSlash(config.dockerProxyUrl);
+
+  if (!config.dockerEnabled || !base) {
+    return {
+      state: "unconfigured",
+      data: null,
+      error: "Docker socket proxy is disabled or not configured.",
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+
+  try {
+    const { data: rawList, latencyMs } = await requestJson<DockerRawContainer[]>(
+      `${base}/containers/json?all=1`,
+      { timeoutMs: 4000 }
+    );
+
+    const containers: DockerContainerItem[] = (Array.isArray(rawList) ? rawList : [])
+      .map((c) => {
+        const rawName = c.Names?.[0] || c.Id.slice(0, 12);
+        const name = rawName.replace(/^\/+/, "");
+        const status = c.Status || "";
+        return {
+          id: c.Id.slice(0, 12),
+          name,
+          image: c.Image || "",
+          state: (c.State || "unknown").toLowerCase(),
+          status,
+          health: parseContainerHealth(status),
+          created: Number(c.Created) || 0,
+        };
+      })
+      .sort((a, b) => {
+        // Put unhealthy/non-running containers first, then alphabetical
+        const aIssue = a.health === "unhealthy" || a.state !== "running" ? 0 : 1;
+        const bIssue = b.health === "unhealthy" || b.state !== "running" ? 0 : 1;
+        if (aIssue !== bIssue) return aIssue - bIssue;
+        return a.name.localeCompare(b.name);
+      });
+
+    const running = containers.filter((c) => c.state === "running").length;
+    const unhealthy = containers.filter((c) => c.health === "unhealthy").length;
+
+    return {
+      state: "ok",
+      data: {
+        total: containers.length,
+        running,
+        stopped: containers.length - running,
+        unhealthy,
+        containers,
+      },
+      error: null,
+      latencyMs,
+      fetchedAt,
+    };
+  } catch (err) {
+    return {
+      state: "error",
+      data: null,
+      error: errMsg(err),
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+}
+
+async function checkServiceLinks(): Promise<ServiceLinkWithStatus[]> {
+  const links = listServiceLinks(false);
+  return Promise.all(
+    links.map(async (link): Promise<ServiceLinkWithStatus> => {
+      const target = link.check_url?.trim() || link.url.trim();
+      if (!target) {
+        return {
+          ...link,
+          reachability: "unchecked",
+          latencyMs: null,
+          statusCode: null,
+        };
+      }
+      try {
+        const res = await requestText(target, {
+          method: "HEAD",
+          timeoutMs: 2200,
+          allowInsecureTls: true,
+        });
+        // Any HTTP response < 500 (including 302 login redirects or 401 auth challenges) means host is alive
+        const alive = res.status > 0 && res.status < 500;
+        return {
+          ...link,
+          reachability: alive ? "online" : "offline",
+          latencyMs: res.latencyMs,
+          statusCode: res.status,
+        };
+      } catch {
+        // Some services reject HEAD; try lightweight GET once
+        try {
+          const res = await requestText(target, {
+            method: "GET",
+            timeoutMs: 2200,
+            allowInsecureTls: true,
+          });
+          const alive = res.status > 0 && res.status < 500;
+          return {
+            ...link,
+            reachability: alive ? "online" : "offline",
+            latencyMs: res.latencyMs,
+            statusCode: res.status,
+          };
+        } catch {
+          return {
+            ...link,
+            reachability: "offline",
+            latencyMs: null,
+            statusCode: null,
+          };
+        }
+      }
+    })
+  );
+}
+
+function formatCurrency(val: number, symbol: string): string {
+  const neg = val < 0 ? "-" : "";
+  return `${neg}${symbol}${Math.abs(val).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function buildAttentionList(params: {
+  config: ResolvedDashConfig;
+  budget: ModuleResult<BudgetSummary>;
+  garage: ModuleResult<GarageSummary>;
+  proxmox: ModuleResult<ProxmoxSummary>;
+  adguard: ModuleResult<AdGuardSummary>;
+  docker: ModuleResult<DockerSummary>;
+}): AttentionItem[] {
+  const { config, budget, garage, proxmox, adguard, docker } = params;
+  const items: AttentionItem[] = [];
+
+  // 1. GarageLog overdue / due soon maintenance & compliance
+  if (garage.state === "ok" && garage.data) {
+    for (const alert of garage.data.alerts.slice(0, 5)) {
+      items.push({
+        id: `garage-${alert.id}`,
+        severity: alert.urgency === "overdue" ? "critical" : "warning",
+        source: "garage",
+        sourceLabel: "GarageLog",
+        title: `${alert.vehicleName}: ${alert.title}`,
+        detail:
+          alert.detail ||
+          (alert.urgency === "overdue" ? "Overdue" : "Due soon"),
+        href: config.garagePublicUrl,
+      });
+    }
+  }
+
+  // 2. Budget cushion & unpaid bills alerts
+  if (budget.state === "ok" && budget.data) {
+    const p = budget.data.currentPeriod;
+    const sym = budget.data.currencySymbol || "$";
+
+    if (p.realCushionStatus === "overdraft" || p.cushionStatus === "overdraft") {
+      items.push({
+        id: "budget-overdraft",
+        severity: "critical",
+        source: "budget",
+        sourceLabel: "Budget",
+        title: `Cash-flow overdraft risk (${p.label})`,
+        detail: `${p.unpaidCount} unpaid bill${p.unpaidCount === 1 ? "" : "s"} remaining this cycle`,
+        href: config.budgetPublicUrl,
+      });
+    } else if (p.realCushionStatus === "low" || p.cushionStatus === "low") {
+      items.push({
+        id: "budget-low-buffer",
+        severity: "warning",
+        source: "budget",
+        sourceLabel: "Budget",
+        title: `Checking cushion below ${formatCurrency(budget.data.safetyBuffer, sym)} buffer`,
+        detail: `${p.label} · ${p.unpaidCount} unpaid bill${p.unpaidCount === 1 ? "" : "s"} left`,
+        href: config.budgetPublicUrl,
+      });
+    } else if (p.unpaidCount > 0) {
+      items.push({
+        id: "budget-unpaid",
+        severity: "info",
+        source: "budget",
+        sourceLabel: "Budget",
+        title: `${p.unpaidCount} unpaid bill${p.unpaidCount === 1 ? "" : "s"} in ${p.label}`,
+        detail: `${p.paidCount} of ${p.billCount} paid this paycheck cycle`,
+        href: config.budgetPublicUrl,
+      });
+    }
+  }
+
+  // 3. Proxmox host & guests
+  if (proxmox.state === "ok" && proxmox.data) {
+    const pve = proxmox.data;
+    if (pve.diskPct >= config.diskWarnPct) {
+      items.push({
+        id: "pve-disk",
+        severity: pve.diskPct >= 90 ? "critical" : "warning",
+        source: "proxmox",
+        sourceLabel: "Proxmox VE",
+        title: `Host SSD usage at ${pve.diskPct}% on ${pve.node}`,
+        detail: `Threshold set at ${config.diskWarnPct}%`,
+        href: config.proxmoxUrl,
+      });
+    }
+    if (pve.memPct >= config.ramWarnPct) {
+      items.push({
+        id: "pve-ram",
+        severity: pve.memPct >= 93 ? "critical" : "warning",
+        source: "proxmox",
+        sourceLabel: "Proxmox VE",
+        title: `Host RAM usage at ${pve.memPct}% on ${pve.node}`,
+        detail: `Threshold set at ${config.ramWarnPct}%`,
+        href: config.proxmoxUrl,
+      });
+    }
+    if (pve.cpuPct >= config.cpuWarnPct) {
+      items.push({
+        id: "pve-cpu",
+        severity: "warning",
+        source: "proxmox",
+        sourceLabel: "Proxmox VE",
+        title: `Host CPU load at ${pve.cpuPct}% on ${pve.node}`,
+        detail: `Threshold set at ${config.cpuWarnPct}%`,
+        href: config.proxmoxUrl,
+      });
+    }
+    for (const guest of pve.guests) {
+      if (guest.status !== "running") {
+        items.push({
+          id: `pve-guest-${guest.vmid}`,
+          severity: "warning",
+          source: "proxmox",
+          sourceLabel: "Proxmox VE",
+          title: `${guest.type.toUpperCase()} ${guest.vmid} (${guest.name}) is ${guest.status}`,
+          detail: `Node ${pve.node}`,
+          href: config.proxmoxUrl,
+        });
+      }
+    }
+  }
+
+  // 4. AdGuard Home protection paused
+  if (adguard.state === "ok" && adguard.data && !adguard.data.protectionEnabled) {
+    items.push({
+      id: "adguard-paused",
+      severity: "warning",
+      source: "adguard",
+      sourceLabel: "AdGuard Home",
+      title: "DNS ad-blocking protection is paused",
+      detail: "Re-enable protection from the AdGuard Home UI",
+      href: config.adguardUrl,
+    });
+  }
+
+  // 5. Docker unhealthy or stopped containers
+  if (docker.state === "ok" && docker.data) {
+    for (const c of docker.data.containers) {
+      if (c.health === "unhealthy") {
+        items.push({
+          id: `docker-unhealthy-${c.id}`,
+          severity: "critical",
+          source: "docker",
+          sourceLabel: "Docker",
+          title: `Container "${c.name}" is unhealthy`,
+          detail: c.status || c.image,
+          href: "http://dockge.home.arpa",
+        });
+      } else if (c.state !== "running") {
+        items.push({
+          id: `docker-stopped-${c.id}`,
+          severity: "warning",
+          source: "docker",
+          sourceLabel: "Docker",
+          title: `Container "${c.name}" is ${c.state}`,
+          detail: c.status || c.image,
+          href: "http://dockge.home.arpa",
+        });
+      }
+    }
+  }
+
+  const order = { critical: 0, warning: 1, info: 2 };
+  return items.sort((a, b) => order[a.severity] - order[b.severity]);
+}
+
+export async function getDashboardData(forceRefresh = false): Promise<DashboardPayload> {
+  const now = Date.now();
+  if (
+    !forceRefresh &&
+    globalThis.__dashCache &&
+    globalThis.__dashCache.expiresAt > now
+  ) {
+    return { ...globalThis.__dashCache.payload, fromCache: true };
+  }
+
+  const config = getResolvedConfig();
+  const publicSettings = getPublicSettings();
+
+  const [budget, garage, travel, proxmox, adguard, docker, services] =
+    await Promise.all([
+      collectBudget(config),
+      collectGarage(config),
+      collectTravel(config),
+      collectProxmox(config),
+      collectAdGuard(config),
+      collectDocker(config),
+      checkServiceLinks(),
+    ]);
+
+  const attention = buildAttentionList({
+    config,
+    budget,
+    garage,
+    proxmox,
+    adguard,
+    docker,
+  });
+
+  const payload: DashboardPayload = {
+    generatedAt: new Date().toISOString(),
+    fromCache: false,
+    settings: publicSettings,
+    attention,
+    apps: { budget, garage, travel },
+    infra: { proxmox, adguard, docker },
+    services,
+  };
+
+  globalThis.__dashCache = {
+    payload,
+    expiresAt: Date.now() + CACHE_TTL_MS,
+  };
+
+  return payload;
+}
