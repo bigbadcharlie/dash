@@ -5,6 +5,7 @@ import {
   collectDocker,
   collectGarage,
   collectProxmox,
+  collectSemaphore,
   collectTravel,
   collectUpdater,
 } from "@/lib/collectors";
@@ -20,7 +21,8 @@ type TestTarget =
   | "proxmox"
   | "adguard"
   | "docker"
-  | "updater";
+  | "updater"
+  | "semaphore";
 
 interface TestRequestBody {
   target?: TestTarget;
@@ -40,6 +42,9 @@ interface TestRequestBody {
     dockerProxyUrl?: string;
     updaterUrl?: string;
     updaterToken?: string;
+    semaphoreUrl?: string;
+    semaphoreProjectId?: string;
+    semaphoreToken?: string;
   };
 }
 
@@ -84,6 +89,12 @@ export async function POST(req: NextRequest) {
         ? ov.updaterToken.trim()
         : base.updaterToken,
       updaterEnabled: true,
+      semaphoreUrl: ov.semaphoreUrl?.trim() ?? base.semaphoreUrl,
+      semaphoreProjectId: ov.semaphoreProjectId?.trim() ?? base.semaphoreProjectId,
+      semaphoreToken: ov.semaphoreToken?.trim()
+        ? ov.semaphoreToken.trim()
+        : base.semaphoreToken,
+      semaphoreEnabled: true,
     };
 
     switch (target) {
@@ -184,6 +195,20 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           ok: false,
           message: res.error || "Unable to reach Host Updater.",
+        });
+      }
+      case "semaphore": {
+        const res = await collectSemaphore(merged);
+        if (res.state === "ok" && res.data) {
+          return NextResponse.json({
+            ok: true,
+            latencyMs: res.latencyMs,
+            message: `Connected (${res.latencyMs}ms) · Project "${res.data.projectName}" (${res.data.templates.length} templates, ${res.data.recentTasks.length} recent runs)`,
+          });
+        }
+        return NextResponse.json({
+          ok: false,
+          message: res.error || "Unable to reach Semaphore UI.",
         });
       }
       default:

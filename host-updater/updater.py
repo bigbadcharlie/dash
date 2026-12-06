@@ -26,6 +26,9 @@ from typing import Any
 BIND_HOST = os.environ.get("BIND_HOST", "172.17.0.1").strip() or "172.17.0.1"
 PORT = int(os.environ.get("PORT", "9410"))
 APPS_DIR = Path(os.environ.get("APPS_DIR", "/home/ops/homelab/apps")).resolve()
+TRIVY_REPORT_PATH = Path(
+    os.environ.get("TRIVY_REPORT_PATH", "/home/ops/.cache/trivy/last-scan.json")
+).resolve()
 UPDATER_TOKEN = os.environ.get("UPDATER_TOKEN", "").strip()
 
 COMPOSE_FILENAMES = (
@@ -246,6 +249,68 @@ class UpdaterHandler(BaseHTTPRequestHandler):
 
         if path == "/stacks":
             self.send_json(200, {"appsDir": str(APPS_DIR), "stacks": list_stacks()})
+            return
+
+        if path == "/trivy":
+            if not TRIVY_REPORT_PATH.is_file():
+                self.send_json(200, {"available": False})
+                return
+            try:
+                raw = json.loads(TRIVY_REPORT_PATH.read_text(encoding="utf-8"))
+                if isinstance(raw, list):
+                    images_raw = raw
+                    raw_dict: dict[str, Any] = {}
+                elif isinstance(raw, dict):
+                    raw_dict = raw
+                    images_raw = raw.get("images") or []
+                else:
+                    raw_dict = {}
+                    images_raw = []
+
+                images = [
+                    {
+                        "image": str(item.get("image", "")),
+                        "critical": int(item.get("critical", 0)),
+                        "high": int(item.get("high", 0)),
+                        "pkgs": list(item.get("pkgs") or [])[:5],
+                    }
+                    for item in images_raw
+                    if isinstance(item, dict)
+                ]
+                clean_count = sum(
+                    1 for img in images if img["critical"] == 0 and img["high"] == 0
+                )
+                total_crit = (
+                    int(raw_dict["totalCritical"])
+                    if "totalCritical" in raw_dict and raw_dict["totalCritical"] is not None
+                    else sum(img["critical"] for img in images)
+                )
+                total_high = (
+                    int(raw_dict["totalHigh"])
+                    if "totalHigh" in raw_dict and raw_dict["totalHigh"] is not None
+                    else sum(img["high"] for img in images)
+                )
+                scanned_at = raw_dict.get("scannedAt")
+                if not scanned_at:
+                    mtime = TRIVY_REPORT_PATH.stat().st_mtime
+                    scanned_at = datetime.fromtimestamp(
+                        mtime, timezone.utc
+                    ).isoformat()
+
+                self.send_json(
+                    200,
+                    {
+                        "available": True,
+                        "scannedAt": scanned_at,
+                        "totalCritical": total_crit,
+                        "totalHigh": total_high,
+                        "cleanCount": clean_count,
+                        "totalImages": len(images),
+                        "images": images,
+                    },
+                )
+            except Exception as exc:
+                self.send_json(500, {"available": False, "error": str(exc)})
             return
 
         if path.startswith("/jobs/"):

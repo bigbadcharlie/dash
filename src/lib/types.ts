@@ -80,6 +80,14 @@ export interface DashPublicSettings {
   updaterTokenConfigured: boolean;
   updaterTokenSource: "settings" | "env" | "none";
   updaterTokenPreview: string | null;
+
+  semaphoreUrl: string;
+  semaphorePublicUrl: string;
+  semaphoreProjectId: string;
+  semaphoreEnabled: boolean;
+  semaphoreTokenConfigured: boolean;
+  semaphoreTokenSource: "settings" | "env" | "none";
+  semaphoreTokenPreview: string | null;
 }
 
 export interface ResolvedDashConfig extends DashPublicSettings {
@@ -87,6 +95,7 @@ export interface ResolvedDashConfig extends DashPublicSettings {
   proxmoxTokenSecret: string | null;
   adguardPassword: string | null;
   updaterToken: string | null;
+  semaphoreToken: string | null;
 }
 
 export interface BudgetSummary {
@@ -261,7 +270,7 @@ export interface ModuleResult<T> {
 export interface AttentionItem {
   id: string;
   severity: "critical" | "warning" | "info";
-  source: "budget" | "garage" | "proxmox" | "adguard" | "docker";
+  source: "budget" | "garage" | "proxmox" | "adguard" | "docker" | "semaphore";
   sourceLabel: string;
   title: string;
   detail: string;
@@ -301,6 +310,52 @@ export interface UpdaterJob {
   output: string;
 }
 
+export interface SemaphoreTemplate {
+  id: number;
+  name: string;
+  playbook: string;
+  description: string | null;
+  lastTaskId: number | null;
+  lastTaskStatus: string | null;
+  lastTaskAt: string | null;
+}
+
+export interface SemaphoreTaskRun {
+  id: number;
+  templateId: number;
+  templateName: string;
+  status: string;
+  created: string | null;
+  start: string | null;
+  end: string | null;
+  userName: string | null;
+}
+
+export interface TrivyImageReport {
+  image: string;
+  critical: number;
+  high: number;
+  pkgs: string[];
+}
+
+export interface TrivyScanSummary {
+  available: boolean;
+  scannedAt: string | null;
+  totalCritical: number;
+  totalHigh: number;
+  cleanCount: number;
+  totalImages: number;
+  images: TrivyImageReport[];
+}
+
+export interface SemaphoreSummary {
+  projectId: number;
+  projectName: string;
+  templates: SemaphoreTemplate[];
+  recentTasks: SemaphoreTaskRun[];
+  trivy: TrivyScanSummary | null;
+}
+
 export interface DashboardPayload {
   generatedAt: string;
   fromCache: boolean;
@@ -316,6 +371,7 @@ export interface DashboardPayload {
     adguard: ModuleResult<AdGuardSummary>;
     docker: ModuleResult<DockerSummary>;
     updater: ModuleResult<UpdaterSummary>;
+    semaphore: ModuleResult<SemaphoreSummary>;
   };
   services: ServiceLinkWithStatus[];
 }

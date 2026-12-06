@@ -26,7 +26,8 @@ type TestTarget =
   | "proxmox"
   | "adguard"
   | "docker"
-  | "updater";
+  | "updater"
+  | "semaphore";
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -137,6 +138,19 @@ export function SettingsDrawer({
   const [updaterTokenInput, setUpdaterTokenInput] = useState("");
   const [clearUpdaterToken, setClearUpdaterToken] = useState(false);
 
+  const [semaphoreUrl, setSemaphoreUrl] = useState(settings.semaphoreUrl);
+  const [semaphorePublicUrl, setSemaphorePublicUrl] = useState(
+    settings.semaphorePublicUrl
+  );
+  const [semaphoreProjectId, setSemaphoreProjectId] = useState(
+    settings.semaphoreProjectId
+  );
+  const [semaphoreEnabled, setSemaphoreEnabled] = useState(
+    settings.semaphoreEnabled
+  );
+  const [semaphoreTokenInput, setSemaphoreTokenInput] = useState("");
+  const [clearSemaphoreToken, setClearSemaphoreToken] = useState(false);
+
   const [tests, setTests] = useState<Partial<Record<TestTarget, TestStatus>>>({});
 
   // Services state
@@ -196,6 +210,13 @@ export function SettingsDrawer({
     setUpdaterEnabled(settings.updaterEnabled);
     setUpdaterTokenInput("");
     setClearUpdaterToken(false);
+
+    setSemaphoreUrl(settings.semaphoreUrl);
+    setSemaphorePublicUrl(settings.semaphorePublicUrl);
+    setSemaphoreProjectId(settings.semaphoreProjectId);
+    setSemaphoreEnabled(settings.semaphoreEnabled);
+    setSemaphoreTokenInput("");
+    setClearSemaphoreToken(false);
   }, [open, initialTab, settings]);
 
   useEffect(() => {
@@ -252,6 +273,9 @@ export function SettingsDrawer({
             dockerProxyUrl,
             updaterUrl,
             updaterToken: updaterTokenInput || undefined,
+            semaphoreUrl,
+            semaphoreProjectId,
+            semaphoreToken: semaphoreTokenInput || undefined,
           },
         }),
       });
@@ -313,6 +337,12 @@ export function SettingsDrawer({
           updaterEnabled,
           updaterToken: updaterTokenInput,
           clearUpdaterToken,
+          semaphoreUrl,
+          semaphorePublicUrl,
+          semaphoreProjectId,
+          semaphoreEnabled,
+          semaphoreToken: semaphoreTokenInput,
+          clearSemaphoreToken,
         }),
       });
       if (!res.ok) {
@@ -829,6 +859,91 @@ export function SettingsDrawer({
                   </span>
                 </div>
                 {renderTestBanner("updater")}
+              </div>
+
+              <div className="config-group">
+                <div className="config-group-head">
+                  <h3 className="config-group-title">Semaphore UI (Ops &amp; Patching)</h3>
+                  {renderTestButton("semaphore")}
+                </div>
+                <label className="toggle-row">
+                  <span>Show Security &amp; Ops card (Ansible templates + Trivy scan)</span>
+                  <input
+                    type="checkbox"
+                    checked={semaphoreEnabled}
+                    onChange={(e) => setSemaphoreEnabled(e.target.checked)}
+                  />
+                </label>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-sem-url">Internal URL (Docker DNS)</label>
+                    <input
+                      id="cfg-sem-url"
+                      className="input mono"
+                      value={semaphoreUrl}
+                      onChange={(e) => setSemaphoreUrl(e.target.value)}
+                      placeholder="http://semaphore:3000"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-sem-pub">Browser URL</label>
+                    <input
+                      id="cfg-sem-pub"
+                      className="input mono"
+                      value={semaphorePublicUrl}
+                      onChange={(e) => setSemaphorePublicUrl(e.target.value)}
+                      placeholder="https://ops.home.arpa"
+                    />
+                  </div>
+                </div>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-sem-token">API Token</label>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <input
+                        id="cfg-sem-token"
+                        type="password"
+                        className="input mono"
+                        value={semaphoreTokenInput}
+                        onChange={(e) => {
+                          setSemaphoreTokenInput(e.target.value);
+                          setClearSemaphoreToken(false);
+                        }}
+                        placeholder={
+                          settings.semaphoreTokenConfigured && !clearSemaphoreToken
+                            ? `Saved (${settings.semaphoreTokenPreview})`
+                            : "Semaphore Account → API Tokens"
+                        }
+                      />
+                      {settings.semaphoreTokenConfigured && !clearSemaphoreToken && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger-text"
+                          onClick={() => {
+                            setClearSemaphoreToken(true);
+                            setSemaphoreTokenInput("");
+                          }}
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-sem-proj">Project ID (optional)</label>
+                    <input
+                      id="cfg-sem-proj"
+                      className="input mono"
+                      value={semaphoreProjectId}
+                      onChange={(e) => setSemaphoreProjectId(e.target.value)}
+                      placeholder="Auto-detect first project"
+                    />
+                  </div>
+                </div>
+                <span className="field-hint">
+                  Create a token in Semaphore UI under <strong>Account → API Tokens</strong>. Trivy CVE totals load automatically from the Host Updater&apos;s <code>/trivy</code> endpoint.
+                </span>
+                {renderTestBanner("semaphore")}
               </div>
             </>
           )}

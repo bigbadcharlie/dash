@@ -16,8 +16,12 @@ import type {
   ProxmoxGuest,
   ProxmoxSummary,
   ResolvedDashConfig,
+  SemaphoreSummary,
+  SemaphoreTaskRun,
+  SemaphoreTemplate,
   ServiceLinkWithStatus,
   TravelSummary,
+  TrivyScanSummary,
   UpdaterSummary,
 } from "./types";
 
@@ -501,8 +505,9 @@ function buildAttentionList(params: {
   proxmox: ModuleResult<ProxmoxSummary>;
   adguard: ModuleResult<AdGuardSummary>;
   docker: ModuleResult<DockerSummary>;
+  semaphore: ModuleResult<SemaphoreSummary>;
 }): AttentionItem[] {
-  const { config, budget, garage, proxmox, adguard, docker } = params;
+  const { config, budget, garage, proxmox, adguard, docker, semaphore } = params;
   const items: AttentionItem[] = [];
 
   // 1. GarageLog overdue / due soon maintenance & compliance
@@ -651,6 +656,23 @@ function buildAttentionList(params: {
     }
   }
 
+  // 6. Semaphore failed tasks
+  if (semaphore.state === "ok" && semaphore.data) {
+    for (const tpl of semaphore.data.templates) {
+      if (tpl.lastTaskStatus === "error") {
+        items.push({
+          id: `semaphore-fail-${tpl.id}`,
+          severity: "warning",
+          source: "semaphore",
+          sourceLabel: "Semaphore",
+          title: `Task "${tpl.name}" last run failed`,
+          detail: tpl.lastTaskId ? `Task #${tpl.lastTaskId} · ${tpl.playbook}` : tpl.playbook,
+          href: config.semaphorePublicUrl,
+        });
+      }
+    }
+  }
+
   const order = { critical: 0, warning: 1, info: 2 };
   return items.sort((a, b) => order[a.severity] - order[b.severity]);
 }
@@ -693,6 +715,187 @@ export async function collectUpdater(
   }
 }
 
+interface SemaphoreProjectRaw {
+  id: number;
+  name: string;
+}
+
+interface SemaphoreTemplateRaw {
+  id: number;
+  name: string;
+  playbook?: string;
+  description?: string | null;
+  last_task?: {
+    id?: number;
+    status?: string;
+    created?: string;
+    end?: string | null;
+  } | null;
+}
+
+interface SemaphoreTaskRaw {
+  id: number;
+  template_id: number;
+  tpl_alias?: string;
+  status?: string;
+  created?: string | null;
+  start?: string | null;
+  end?: string | null;
+  user_name?: string | null;
+}
+
+async function fetchTrivySummary(
+  config: ResolvedDashConfig
+): Promise<TrivyScanSummary | null> {
+  const base = trimTrailingSlash(config.updaterUrl);
+  const token = config.updaterToken?.trim();
+  if (!config.updaterEnabled || !base || !token) return null;
+  try {
+    const { data } = await requestJson<TrivyScanSummary>(`${base}/trivy`, {
+      headers: { Authorization: `Bearer ${token}` },
+      timeoutMs: 3000,
+    });
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function collectSemaphore(
+  config: ResolvedDashConfig
+): Promise<ModuleResult<SemaphoreSummary>> {
+  const fetchedAt = new Date().toISOString();
+  const base = trimTrailingSlash(config.semaphoreUrl);
+  const token = config.semaphoreToken?.trim();
+
+  if (!config.semaphoreEnabled || !base || !token) {
+    return {
+      state: "unconfigured",
+      data: null,
+      error:
+        "Add a Semaphore API Token in Settings → Infrastructure to view & launch ops playbooks from HomeHub.",
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+
+  const opts = {
+    headers: { Authorization: `Bearer ${token}` },
+    timeoutMs: 5000,
+    allowInsecureTls: true,
+  };
+
+  try {
+    const started = Date.now();
+    const projectsRes = await requestJson<SemaphoreProjectRaw[]>(
+      `${base}/api/projects`,
+      opts
+    );
+    const projects = Array.isArray(projectsRes.data) ? projectsRes.data : [];
+    if (projects.length === 0) {
+      return {
+        state: "error",
+        data: null,
+        error: "Connected to Semaphore, but no projects exist yet.",
+        latencyMs: Date.now() - started,
+        fetchedAt,
+      };
+    }
+
+    const desiredId = Number(config.semaphoreProjectId);
+    const project =
+      Number.isInteger(desiredId) && desiredId > 0
+        ? projects.find((p) => p.id === desiredId) || projects[0]
+        : projects[0];
+
+    const [tplRes, tasksRes, trivy] = await Promise.all([
+      requestJson<SemaphoreTemplateRaw[]>(
+        `${base}/api/project/${project.id}/templates`,
+        opts
+      ),
+      requestJson<SemaphoreTaskRaw[]>(
+        `${base}/api/project/${project.id}/tasks/last?count=12`,
+        opts
+      ).catch(() =>
+        requestJson<SemaphoreTaskRaw[]>(
+          `${base}/api/project/${project.id}/tasks/last`,
+          opts
+        ).catch(() => ({ data: [] as SemaphoreTaskRaw[] }))
+      ),
+      fetchTrivySummary(config),
+    ]);
+
+    const rawTemplates = Array.isArray(tplRes.data) ? tplRes.data : [];
+    const rawTasks = Array.isArray(tasksRes.data) ? tasksRes.data : [];
+
+    const tplNameById = new Map<number, string>();
+    for (const t of rawTemplates) {
+      tplNameById.set(t.id, t.name);
+    }
+
+    const recentTasks: SemaphoreTaskRun[] = rawTasks.slice(0, 8).map((t) => ({
+      id: t.id,
+      templateId: t.template_id,
+      templateName:
+        t.tpl_alias || tplNameById.get(t.template_id) || `Template #${t.template_id}`,
+      status: (t.status || "unknown").toLowerCase(),
+      created: t.created || null,
+      start: t.start || null,
+      end: t.end || null,
+      userName: t.user_name || null,
+    }));
+
+    // Build latest task map by template_id as fallback if template.last_task isn't populated
+    const latestTaskByTpl = new Map<number, SemaphoreTaskRun>();
+    for (const run of recentTasks) {
+      if (!latestTaskByTpl.has(run.templateId)) {
+        latestTaskByTpl.set(run.templateId, run);
+      }
+    }
+
+    const templates: SemaphoreTemplate[] = rawTemplates.map((t) => {
+      const fallbackRun = latestTaskByTpl.get(t.id);
+      return {
+        id: t.id,
+        name: t.name,
+        playbook: t.playbook || "",
+        description: t.description || null,
+        lastTaskId: t.last_task?.id ?? fallbackRun?.id ?? null,
+        lastTaskStatus:
+          (t.last_task?.status || fallbackRun?.status || null)?.toLowerCase() || null,
+        lastTaskAt:
+          t.last_task?.end ||
+          t.last_task?.created ||
+          fallbackRun?.end ||
+          fallbackRun?.created ||
+          null,
+      };
+    });
+
+    return {
+      state: "ok",
+      data: {
+        projectId: project.id,
+        projectName: project.name,
+        templates,
+        recentTasks,
+        trivy,
+      },
+      error: null,
+      latencyMs: Date.now() - started,
+      fetchedAt,
+    };
+  } catch (err) {
+    return {
+      state: "error",
+      data: null,
+      error: errMsg(err),
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+}
+
 export async function getDashboardData(forceRefresh = false): Promise<DashboardPayload> {
   const now = Date.now();
   if (
@@ -706,17 +909,27 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
   const config = getResolvedConfig();
   const publicSettings = getPublicSettings();
 
-  const [budget, garage, travel, proxmox, adguard, docker, updater, services] =
-    await Promise.all([
-      collectBudget(config),
-      collectGarage(config),
-      collectTravel(config),
-      collectProxmox(config),
-      collectAdGuard(config),
-      collectDocker(config),
-      collectUpdater(config),
-      checkServiceLinks(),
-    ]);
+  const [
+    budget,
+    garage,
+    travel,
+    proxmox,
+    adguard,
+    docker,
+    updater,
+    semaphore,
+    services,
+  ] = await Promise.all([
+    collectBudget(config),
+    collectGarage(config),
+    collectTravel(config),
+    collectProxmox(config),
+    collectAdGuard(config),
+    collectDocker(config),
+    collectUpdater(config),
+    collectSemaphore(config),
+    checkServiceLinks(),
+  ]);
 
   const attention = buildAttentionList({
     config,
@@ -725,6 +938,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     proxmox,
     adguard,
     docker,
+    semaphore,
   });
 
   const payload: DashboardPayload = {
@@ -733,7 +947,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     settings: publicSettings,
     attention,
     apps: { budget, garage, travel },
-    infra: { proxmox, adguard, docker, updater },
+    infra: { proxmox, adguard, docker, updater, semaphore },
     services,
   };
 

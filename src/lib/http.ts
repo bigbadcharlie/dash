@@ -12,6 +12,7 @@ export function requestText(
   options: {
     method?: "GET" | "HEAD" | "POST";
     headers?: Record<string, string>;
+    body?: string;
     timeoutMs?: number;
     allowInsecureTls?: boolean;
   } = {}
@@ -19,6 +20,7 @@ export function requestText(
   const {
     method = "GET",
     headers = {},
+    body,
     timeoutMs = 4500,
     allowInsecureTls = false,
   } = options;
@@ -35,6 +37,7 @@ export function requestText(
     const isHttps = parsed.protocol === "https:";
     const mod = isHttps ? https : http;
     const started = Date.now();
+    const payloadBuf = body !== undefined ? Buffer.from(body, "utf8") : null;
 
     const req = mod.request(
       parsed,
@@ -43,7 +46,11 @@ export function requestText(
         headers: {
           Accept: "application/json, text/plain, */*",
           "User-Agent": "HomelabDash/1.0",
-          ...(method === "POST" ? { "Content-Length": "0" } : {}),
+          ...(payloadBuf !== null
+            ? { "Content-Length": String(payloadBuf.byteLength) }
+            : method === "POST"
+              ? { "Content-Length": "0" }
+              : {}),
           ...headers,
         },
         timeout: timeoutMs,
@@ -72,6 +79,9 @@ export function requestText(
       reject(err);
     });
 
+    if (payloadBuf !== null) {
+      req.write(payloadBuf);
+    }
     req.end();
   });
 }
@@ -81,13 +91,21 @@ export async function requestJson<T>(
   options: {
     method?: "GET" | "POST";
     headers?: Record<string, string>;
+    body?: unknown;
     timeoutMs?: number;
     allowInsecureTls?: boolean;
   } = {}
 ): Promise<{ data: T; status: number; latencyMs: number }> {
+  const hasBody = options.body !== undefined;
+  const serialized = hasBody ? JSON.stringify(options.body) : undefined;
   const res = await requestText(urlStr, {
     ...options,
     method: options.method || "GET",
+    body: serialized,
+    headers: {
+      ...(hasBody ? { "Content-Type": "application/json" } : {}),
+      ...(options.headers || {}),
+    },
   });
   if (res.status < 200 || res.status >= 300) {
     let detail = "";

@@ -42,6 +42,11 @@ const DEFAULTS = {
 
   updaterUrl: "http://host.docker.internal:9410",
   updaterEnabled: true,
+
+  semaphoreUrl: "http://semaphore:3000",
+  semaphorePublicUrl: "https://ops.home.arpa",
+  semaphoreProjectId: "",
+  semaphoreEnabled: true,
 };
 
 function readRawMap(): Record<string, string> {
@@ -146,6 +151,7 @@ export function getResolvedConfig(): ResolvedDashConfig {
   const pveSec = resolveSecret(map, "proxmox_token_secret", "PROXMOX_TOKEN_SECRET");
   const agPass = resolveSecret(map, "adguard_password", "ADGUARD_PASSWORD");
   const updTok = resolveSecret(map, "updater_token", "UPDATER_TOKEN");
+  const semTok = resolveSecret(map, "semaphore_token", "SEMAPHORE_API_TOKEN");
 
   return {
     title: resolveString(map, "title", null, DEFAULTS.title) || DEFAULTS.title,
@@ -199,6 +205,15 @@ export function getResolvedConfig(): ResolvedDashConfig {
     updaterTokenConfigured: Boolean(updTok.value),
     updaterTokenSource: updTok.source,
     updaterTokenPreview: updTok.value ? maskSecret(updTok.value) : null,
+
+    semaphoreUrl: resolveString(map, "semaphore_url", "SEMAPHORE_URL", DEFAULTS.semaphoreUrl),
+    semaphorePublicUrl: resolveString(map, "semaphore_public_url", "SEMAPHORE_PUBLIC_URL", DEFAULTS.semaphorePublicUrl),
+    semaphoreProjectId: resolveString(map, "semaphore_project_id", "SEMAPHORE_PROJECT_ID", DEFAULTS.semaphoreProjectId),
+    semaphoreEnabled: resolveBool(map, "semaphore_enabled", null, DEFAULTS.semaphoreEnabled),
+    semaphoreToken: semTok.value,
+    semaphoreTokenConfigured: Boolean(semTok.value),
+    semaphoreTokenSource: semTok.source,
+    semaphoreTokenPreview: semTok.value ? maskSecret(semTok.value) : null,
   };
 }
 
@@ -209,12 +224,14 @@ export function getPublicSettings(): DashPublicSettings {
     proxmoxTokenSecret: _ps,
     adguardPassword: _ap,
     updaterToken: _ut,
+    semaphoreToken: _st,
     ...pub
   } = full;
   void _bt;
   void _ps;
   void _ap;
   void _ut;
+  void _st;
   return pub;
 }
 
@@ -236,6 +253,9 @@ export function updateSettings(payload: Record<string, unknown>): DashPublicSett
     ["adguardUsername", "adguard_username"],
     ["dockerProxyUrl", "docker_proxy_url"],
     ["updaterUrl", "updater_url"],
+    ["semaphoreUrl", "semaphore_url"],
+    ["semaphorePublicUrl", "semaphore_public_url"],
+    ["semaphoreProjectId", "semaphore_project_id"],
   ];
 
   for (const [field, dbKey] of stringMap) {
@@ -249,6 +269,7 @@ export function updateSettings(payload: Record<string, unknown>): DashPublicSett
     ["proxmoxAllowInsecureTls", "proxmox_allow_insecure_tls"],
     ["dockerEnabled", "docker_enabled"],
     ["updaterEnabled", "updater_enabled"],
+    ["semaphoreEnabled", "semaphore_enabled"],
   ];
   for (const [field, dbKey] of boolMap) {
     if (typeof payload[field] === "boolean") {
@@ -275,6 +296,7 @@ export function updateSettings(payload: Record<string, unknown>): DashPublicSett
     ["proxmoxTokenSecret", "clearProxmoxSecret", "proxmox_token_secret"],
     ["adguardPassword", "clearAdguardPassword", "adguard_password"],
     ["updaterToken", "clearUpdaterToken", "updater_token"],
+    ["semaphoreToken", "clearSemaphoreToken", "semaphore_token"],
   ];
   for (const [field, clearFlag, dbKey] of secretMap) {
     if (payload[clearFlag] === true) {

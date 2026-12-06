@@ -84,4 +84,17 @@ Then open **Dash → Settings → Infrastructure → Host Updater (Pull & Rebuil
 - **Shared Token:** paste the `$TOKEN` printed above
 - Click **Test** → **Save Changes**
 
-> Security: `updater.py` binds only to `172.17.0.1:9410` (Docker bridge — unreachable from `192.168.86.0/24`), requires `Authorization: Bearer <UPDATER_TOKEN>`, and only permits `git pull --ff-only && docker compose up -d --build` (or `docker compose pull && docker compose up -d` for non-git stacks) on direct subdirectories of `/home/ops/homelab/apps`.
+> Security: `updater.py` binds only to `172.17.0.1:9410` (Docker bridge — unreachable from `192.168.86.0/24`), requires `Authorization: Bearer <UPDATER_TOKEN>`, and only permits `git pull --ff-only && docker compose up -d --build` (or `docker compose pull && docker compose up -d` for non-git stacks) on direct subdirectories of `/home/ops/homelab/apps` plus read-only Trivy scan reporting from `/home/ops/.cache/trivy/last-scan.json`.
+
+## Semaphore UI & Trivy Integration (`https://ops.home.arpa`)
+
+To surface your Ansible task templates, one-click task launching with live logs, failed-task alerts, and Trivy container CVE summaries in the **Security & Ops** card:
+
+1. Open Semaphore UI (`https://ops.home.arpa`) → **Account → API Tokens → New Token** and copy the generated token.
+2. Open **Dash → Settings → Infrastructure → Semaphore UI (Ops & Patching)**:
+   - **Internal URL:** `http://semaphore:3000` (reachable over the shared Docker `proxy` network)
+   - **Browser URL:** `https://ops.home.arpa`
+   - **API Token:** paste your Semaphore API token
+   - **Project ID:** leave blank to auto-detect your first project
+   - Click **Test** → **Save Changes**
+3. Restart `homelab-updater` (`sudo systemctl restart homelab-updater`) after pulling the latest `dash` repo so the `GET /trivy` endpoint serves `/home/ops/.cache/trivy/last-scan.json`.

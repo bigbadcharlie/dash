@@ -13,15 +13,18 @@ import {
   DownloadCloud,
   Eye,
   EyeOff,
+  FileText,
   Globe,
   Home,
   LayoutDashboard,
   Moon,
+  Play,
   Plus,
   RefreshCw,
   Server,
   Settings,
   Shield,
+  ShieldAlert,
   Sun,
   Terminal,
   Tv,
@@ -34,6 +37,10 @@ import type {
   UpdaterStack,
 } from "@/lib/types";
 import { BuildLogModal } from "./BuildLogModal";
+import {
+  SemaphoreTaskModal,
+  type SemaphoreModalTarget,
+} from "./SemaphoreTaskModal";
 import { SettingsDrawer, type SettingsTab } from "./SettingsDrawer";
 import { SuiteBar } from "./SuiteBar";
 
@@ -131,6 +138,33 @@ function meterTone(pct: number, warnAt: number): "" | "warn" | "danger" {
   return "";
 }
 
+function semaphoreStatusDot(
+  status: string | null | undefined
+): "ok" | "warn" | "danger" | "muted" {
+  const s = (status || "").toLowerCase();
+  if (s === "success") return "ok";
+  if (s === "error") return "danger";
+  if (s === "running" || s === "waiting" || s === "stopped") return "warn";
+  return "muted";
+}
+
+function formatShortTimestamp(
+  iso: string | null | undefined,
+  refIso?: string
+): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const refMs = refIso ? new Date(refIso).getTime() : d.getTime();
+  const diffMs = Number.isFinite(refMs) ? refMs - d.getTime() : 0;
+  const mins = Math.floor(diffMs / 60000);
+  if (mins >= 0 && mins < 1) return "just now";
+  if (mins >= 1 && mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs >= 1 && hrs < 24) return `${hrs}h ago`;
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
 export function DashboardApp({
   initialData,
 }: {
@@ -149,6 +183,7 @@ export function DashboardApp({
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("apps");
   const [dockerFilter, setDockerFilter] = useState<"all" | "running" | "issues">("all");
   const [rebuildingStack, setRebuildingStack] = useState<UpdaterStack | null>(null);
+  const [semaphoreModal, setSemaphoreModal] = useState<SemaphoreModalTarget | null>(null);
 
   // Sync saved theme & privacy preference from browser localStorage after hydration
   useEffect(() => {
@@ -257,6 +292,7 @@ export function DashboardApp({
   const agMod = data?.infra.adguard;
   const dockerMod = data?.infra.docker;
   const updaterMod = data?.infra.updater;
+  const semaphoreMod = data?.infra.semaphore;
 
   const updaterStacks = updaterMod?.data?.stacks || [];
   function findStackForName(name: string): UpdaterStack | null {
@@ -1399,6 +1435,278 @@ export function DashboardApp({
                     )}
                   </article>
                 </div>
+
+                {/* --- Security & Ops (Semaphore UI + Trivy CVE Scan) Card --- */}
+                <article className="card ops-card">
+                  <div className="card-head">
+                    <div className="card-title-group">
+                      <div className="app-badge infra">
+                        <ShieldAlert size={17} />
+                      </div>
+                      <div style={{ minWidth: 0 }}>
+                        <h3 className="card-title">Security &amp; Ops</h3>
+                        <div className="card-sub mono">
+                          {semaphoreMod?.data
+                            ? `${semaphoreMod.data.projectName} · ${getHostnameLabel(data.settings.semaphorePublicUrl)}`
+                            : `Ansible & Trivy · ${getHostnameLabel(data.settings.semaphorePublicUrl)}`}
+                        </div>
+                      </div>
+                    </div>
+                    <a
+                      href={data.settings.semaphorePublicUrl || "https://ops.home.arpa"}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="card-open-link"
+                    >
+                      Open <ArrowUpRight size={13} />
+                    </a>
+                  </div>
+
+                  {semaphoreMod?.state === "ok" && semaphoreMod.data ? (
+                    (() => {
+                      const sem = semaphoreMod.data;
+                      const trivy = sem.trivy;
+                      return (
+                        <div className="ops-grid">
+                          {/* Left Column: Semaphore Templates + Recent Runs */}
+                          <div className="ops-col">
+                            <div className="ops-subhead">
+                              <span>Ansible Templates</span>
+                              <span className="mono">{sem.templates.length}</span>
+                            </div>
+
+                            {sem.templates.length === 0 ? (
+                              <div className="module-notice">
+                                <div className="module-notice-title">
+                                  No task templates yet
+                                </div>
+                                <div className="module-notice-desc">
+                                  Create Ansible task templates in Semaphore UI to run them here with one click.
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="ops-list">
+                                {sem.templates.map((tpl) => (
+                                  <div key={tpl.id} className="ops-row">
+                                    <div className="mini-row-left">
+                                      <span
+                                        className={`status-dot ${semaphoreStatusDot(tpl.lastTaskStatus)}`}
+                                        title={
+                                          tpl.lastTaskStatus
+                                            ? `Last run: ${tpl.lastTaskStatus}`
+                                            : "Never run"
+                                        }
+                                      />
+                                      <div style={{ minWidth: 0 }}>
+                                        <div className="mini-row-title">{tpl.name}</div>
+                                        <div className="mini-row-sub mono">
+                                          {tpl.playbook}
+                                          {tpl.lastTaskAt
+                                            ? ` · ${formatShortTimestamp(tpl.lastTaskAt, data.generatedAt)}`
+                                            : ""}
+                                        </div>
+                                      </div>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      className="rebuild-btn"
+                                      onClick={() =>
+                                        setSemaphoreModal({
+                                          mode: "launch",
+                                          projectId: sem.projectId,
+                                          template: tpl,
+                                        })
+                                      }
+                                      title={`Run "${tpl.name}" in Semaphore`}
+                                    >
+                                      <Play size={11} />
+                                      Run
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {sem.recentTasks.length > 0 && (
+                              <>
+                                <div className="ops-subhead" style={{ marginTop: 6 }}>
+                                  <span>Recent Runs</span>
+                                  <span className="field-hint">Click to view log</span>
+                                </div>
+                                <div className="ops-list">
+                                  {sem.recentTasks.slice(0, 5).map((run) => (
+                                    <button
+                                      key={run.id}
+                                      type="button"
+                                      className="ops-row ops-row-btn"
+                                      onClick={() =>
+                                        setSemaphoreModal({
+                                          mode: "inspect",
+                                          projectId: sem.projectId,
+                                          run,
+                                        })
+                                      }
+                                      title={`Inspect output for task #${run.id}`}
+                                    >
+                                      <div className="mini-row-left">
+                                        <span
+                                          className={`status-dot ${semaphoreStatusDot(run.status)}`}
+                                        />
+                                        <span className="type-tag">#{run.id}</span>
+                                        <span className="mini-row-title">
+                                          {run.templateName}
+                                        </span>
+                                      </div>
+                                      <div
+                                        style={{
+                                          display: "flex",
+                                          alignItems: "center",
+                                          gap: 7,
+                                          flexShrink: 0,
+                                        }}
+                                      >
+                                        <span className="mini-row-right">
+                                          {formatShortTimestamp(
+                                            run.end || run.start || run.created,
+                                            data.generatedAt
+                                          ) || run.status}
+                                        </span>
+                                        <FileText
+                                          size={12}
+                                          style={{ color: "var(--ink-muted)" }}
+                                        />
+                                      </div>
+                                    </button>
+                                  ))}
+                                </div>
+                              </>
+                            )}
+                          </div>
+
+                          {/* Right Column: Trivy Container CVE Scan Summary */}
+                          <div className="ops-col">
+                            <div className="ops-subhead">
+                              <span>Trivy Container CVE Scan</span>
+                              {trivy?.available && trivy.scannedAt && (
+                                <span className="mono">
+                                  Scanned {formatShortTimestamp(trivy.scannedAt, data.generatedAt)}
+                                </span>
+                              )}
+                            </div>
+
+                            {trivy?.available ? (
+                              <>
+                                <div className="stat-strip-3">
+                                  <div className="stat-tile">
+                                    <div className="stat-tile-label">Critical</div>
+                                    <div
+                                      className="stat-tile-value"
+                                      style={{
+                                        color:
+                                          trivy.totalCritical > 0
+                                            ? "var(--status-danger)"
+                                            : "var(--status-ok)",
+                                      }}
+                                    >
+                                      {trivy.totalCritical}
+                                    </div>
+                                  </div>
+                                  <div className="stat-tile">
+                                    <div className="stat-tile-label">High</div>
+                                    <div
+                                      className="stat-tile-value"
+                                      style={{
+                                        color:
+                                          trivy.totalHigh > 0
+                                            ? "var(--status-warn)"
+                                            : "var(--status-ok)",
+                                      }}
+                                    >
+                                      {trivy.totalHigh}
+                                    </div>
+                                  </div>
+                                  <div className="stat-tile">
+                                    <div className="stat-tile-label">Clean Images</div>
+                                    <div className="stat-tile-value">
+                                      {trivy.cleanCount}/{trivy.totalImages}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="cve-list">
+                                  {trivy.images.map((img) => (
+                                    <div key={img.image} className="cve-row">
+                                      <div style={{ minWidth: 0, flex: 1 }}>
+                                        <div className="mini-row-title mono">
+                                          {img.image}
+                                        </div>
+                                        <div className="mini-row-sub">
+                                          {img.pkgs.length > 0
+                                            ? img.pkgs.join(", ")
+                                            : "No Critical or High CVEs"}
+                                        </div>
+                                      </div>
+                                      <div className="cve-counts">
+                                        {img.critical === 0 && img.high === 0 ? (
+                                          <span className="pill pill-ok">Clean</span>
+                                        ) : (
+                                          <>
+                                            {img.critical > 0 && (
+                                              <span className="pill pill-danger mono">
+                                                {img.critical}C
+                                              </span>
+                                            )}
+                                            {img.high > 0 && (
+                                              <span className="pill pill-warn mono">
+                                                {img.high}H
+                                              </span>
+                                            )}
+                                          </>
+                                        )}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </>
+                            ) : (
+                              <div className="module-notice">
+                                <div className="module-notice-title">
+                                  No Trivy scan report loaded
+                                </div>
+                                <div className="module-notice-desc">
+                                  {updaterMod?.state !== "ok"
+                                    ? "Enable Host Updater in Settings and restart homelab-updater to serve /home/ops/.cache/trivy/last-scan.json."
+                                    : "Run the Trivy Container CVE Scan template on the left (and ensure homelab-updater is restarted) to display container CVE counts here."}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <div
+                      className={`module-notice ${semaphoreMod?.state === "error" ? "error" : ""}`}
+                    >
+                      <div className="module-notice-title">
+                        {semaphoreMod?.state === "unconfigured"
+                          ? "Connect Semaphore UI"
+                          : "Semaphore UI error"}
+                      </div>
+                      <div className="module-notice-desc">
+                        {semaphoreMod?.error ||
+                          "Add a Semaphore API token in Settings → Infrastructure to run Ansible playbooks and inspect Trivy CVE scans."}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => openSettings("infra")}
+                      >
+                        Configure Semaphore
+                      </button>
+                    </div>
+                  )}
+                </article>
               </section>
       </main>
 
@@ -1416,6 +1724,24 @@ export function DashboardApp({
         key={rebuildingStack?.name || "closed"}
         stack={rebuildingStack}
         onClose={() => setRebuildingStack(null)}
+        onFinished={async () => {
+          await fetchDashboard(true);
+        }}
+      />
+
+      <SemaphoreTaskModal
+        key={
+          semaphoreModal
+            ? semaphoreModal.mode === "launch"
+              ? `launch-${semaphoreModal.projectId}-${semaphoreModal.template.id}`
+              : `inspect-${semaphoreModal.projectId}-${semaphoreModal.run.id}`
+            : "closed"
+        }
+        target={semaphoreModal}
+        semaphorePublicUrl={
+          data.settings.semaphorePublicUrl || "https://ops.home.arpa"
+        }
+        onClose={() => setSemaphoreModal(null)}
         onFinished={async () => {
           await fetchDashboard(true);
         }}
