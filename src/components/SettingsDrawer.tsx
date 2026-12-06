@@ -17,7 +17,7 @@ import type {
   ServiceLink,
 } from "@/lib/types";
 
-export type SettingsTab = "apps" | "infra" | "services" | "prefs";
+export type SettingsTab = "apps" | "merchant" | "infra" | "services" | "prefs";
 
 type TestTarget =
   | "budget"
@@ -27,7 +27,8 @@ type TestTarget =
   | "adguard"
   | "docker"
   | "updater"
-  | "semaphore";
+  | "semaphore"
+  | "merchant";
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -151,6 +152,39 @@ export function SettingsDrawer({
   const [semaphoreTokenInput, setSemaphoreTokenInput] = useState("");
   const [clearSemaphoreToken, setClearSemaphoreToken] = useState(false);
 
+  const [merchantEnabled, setMerchantEnabled] = useState(
+    settings.merchantEnabled
+  );
+  const [merchantName, setMerchantName] = useState(settings.merchantName);
+  const [merchantStoreUrl, setMerchantStoreUrl] = useState(
+    settings.merchantStoreUrl
+  );
+  const [merchantAppUrl, setMerchantAppUrl] = useState(settings.merchantAppUrl);
+  const [merchantFirebaseProjectId, setMerchantFirebaseProjectId] = useState(
+    settings.merchantFirebaseProjectId
+  );
+  const [merchantGithubRepo, setMerchantGithubRepo] = useState(
+    settings.merchantGithubRepo
+  );
+  const [merchantGithubTokenInput, setMerchantGithubTokenInput] = useState("");
+  const [clearMerchantGithubToken, setClearMerchantGithubToken] =
+    useState(false);
+  const [merchantSquareDashboardUrl, setMerchantSquareDashboardUrl] = useState(
+    settings.merchantSquareDashboardUrl
+  );
+  const [merchantSquareDevUrl, setMerchantSquareDevUrl] = useState(
+    settings.merchantSquareDevUrl
+  );
+  const [merchantEbaySellerUrl, setMerchantEbaySellerUrl] = useState(
+    settings.merchantEbaySellerUrl
+  );
+  const [merchantEbayDevUrl, setMerchantEbayDevUrl] = useState(
+    settings.merchantEbayDevUrl
+  );
+  const [merchantPoshmarkUrl, setMerchantPoshmarkUrl] = useState(
+    settings.merchantPoshmarkUrl
+  );
+
   const [tests, setTests] = useState<Partial<Record<TestTarget, TestStatus>>>({});
 
   // Services state
@@ -217,6 +251,20 @@ export function SettingsDrawer({
     setSemaphoreEnabled(settings.semaphoreEnabled);
     setSemaphoreTokenInput("");
     setClearSemaphoreToken(false);
+
+    setMerchantEnabled(settings.merchantEnabled);
+    setMerchantName(settings.merchantName);
+    setMerchantStoreUrl(settings.merchantStoreUrl);
+    setMerchantAppUrl(settings.merchantAppUrl);
+    setMerchantFirebaseProjectId(settings.merchantFirebaseProjectId);
+    setMerchantGithubRepo(settings.merchantGithubRepo);
+    setMerchantGithubTokenInput("");
+    setClearMerchantGithubToken(false);
+    setMerchantSquareDashboardUrl(settings.merchantSquareDashboardUrl);
+    setMerchantSquareDevUrl(settings.merchantSquareDevUrl);
+    setMerchantEbaySellerUrl(settings.merchantEbaySellerUrl);
+    setMerchantEbayDevUrl(settings.merchantEbayDevUrl);
+    setMerchantPoshmarkUrl(settings.merchantPoshmarkUrl);
   }, [open, initialTab, settings]);
 
   useEffect(() => {
@@ -276,6 +324,12 @@ export function SettingsDrawer({
             semaphoreUrl,
             semaphoreProjectId,
             semaphoreToken: semaphoreTokenInput || undefined,
+            merchantName,
+            merchantStoreUrl,
+            merchantAppUrl,
+            merchantFirebaseProjectId,
+            merchantGithubRepo,
+            merchantGithubToken: merchantGithubTokenInput || undefined,
           },
         }),
       });
@@ -343,6 +397,19 @@ export function SettingsDrawer({
           semaphoreEnabled,
           semaphoreToken: semaphoreTokenInput,
           clearSemaphoreToken,
+          merchantEnabled,
+          merchantName,
+          merchantStoreUrl,
+          merchantAppUrl,
+          merchantFirebaseProjectId,
+          merchantGithubRepo,
+          merchantGithubToken: merchantGithubTokenInput,
+          clearMerchantGithubToken,
+          merchantSquareDashboardUrl,
+          merchantSquareDevUrl,
+          merchantEbaySellerUrl,
+          merchantEbayDevUrl,
+          merchantPoshmarkUrl,
         }),
       });
       if (!res.ok) {
@@ -468,6 +535,15 @@ export function SettingsDrawer({
           <button
             type="button"
             role="tab"
+            aria-selected={tab === "merchant"}
+            className={`drawer-tab ${tab === "merchant" ? "active" : ""}`}
+            onClick={() => setTab("merchant")}
+          >
+            Production
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={tab === "infra"}
             className={`drawer-tab ${tab === "infra" ? "active" : ""}`}
             onClick={() => setTab("infra")}
@@ -495,6 +571,199 @@ export function SettingsDrawer({
         </div>
 
         <div className="drawer-body">
+          {tab === "merchant" && (
+            <>
+              <div className="config-group">
+                <div className="config-group-head">
+                  <h3 className="config-group-title">
+                    Untitled Merchant (Firebase Production)
+                  </h3>
+                  {renderTestButton("merchant")}
+                </div>
+                <label className="toggle-row">
+                  <span>Show dedicated Untitled Merchant section on HomeHub</span>
+                  <input
+                    type="checkbox"
+                    checked={merchantEnabled}
+                    onChange={(e) => setMerchantEnabled(e.target.checked)}
+                  />
+                </label>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-merch-name">Display Name</label>
+                    <input
+                      id="cfg-merch-name"
+                      className="input"
+                      value={merchantName}
+                      onChange={(e) => setMerchantName(e.target.value)}
+                      placeholder="Untitled Merchant"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-merch-fb">Firebase Project ID</label>
+                    <input
+                      id="cfg-merch-fb"
+                      className="input mono"
+                      value={merchantFirebaseProjectId}
+                      onChange={(e) =>
+                        setMerchantFirebaseProjectId(e.target.value)
+                      }
+                      placeholder="untitled-merchant"
+                    />
+                  </div>
+                </div>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-merch-store">Storefront URL</label>
+                    <input
+                      id="cfg-merch-store"
+                      className="input mono"
+                      value={merchantStoreUrl}
+                      onChange={(e) => setMerchantStoreUrl(e.target.value)}
+                      placeholder="https://untitledmerchant.com"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-merch-app">
+                      Sync / Admin App URL (optional)
+                    </label>
+                    <input
+                      id="cfg-merch-app"
+                      className="input mono"
+                      value={merchantAppUrl}
+                      onChange={(e) => setMerchantAppUrl(e.target.value)}
+                      placeholder="https://app.untitledmerchant.com"
+                    />
+                  </div>
+                </div>
+                <span className="field-hint">
+                  HomeHub probes these URLs for live uptime &amp; latency and auto-links your Firebase Console, Hosting, Firestore, and Auth pages using the Project ID.
+                </span>
+                {renderTestBanner("merchant")}
+              </div>
+
+              <div className="config-group">
+                <div className="config-group-head">
+                  <h3 className="config-group-title">
+                    Deploy Status via GitHub (optional)
+                  </h3>
+                </div>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-merch-gh-repo">
+                      GitHub Repo (<code>owner/repo</code>)
+                    </label>
+                    <input
+                      id="cfg-merch-gh-repo"
+                      className="input mono"
+                      value={merchantGithubRepo}
+                      onChange={(e) => setMerchantGithubRepo(e.target.value)}
+                      placeholder="bigbadcharlie/untitled-merchant"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-merch-gh-tok">
+                      GitHub Token (only needed for private repos)
+                    </label>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <input
+                        id="cfg-merch-gh-tok"
+                        type="password"
+                        className="input mono"
+                        value={merchantGithubTokenInput}
+                        onChange={(e) => {
+                          setMerchantGithubTokenInput(e.target.value);
+                          setClearMerchantGithubToken(false);
+                        }}
+                        placeholder={
+                          settings.merchantGithubTokenConfigured &&
+                          !clearMerchantGithubToken
+                            ? `Saved (${settings.merchantGithubTokenPreview})`
+                            : "Fine-grained PAT (Actions + Contents read)"
+                        }
+                      />
+                      {settings.merchantGithubTokenConfigured &&
+                        !clearMerchantGithubToken && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger-text"
+                            onClick={() => {
+                              setClearMerchantGithubToken(true);
+                              setMerchantGithubTokenInput("");
+                            }}
+                          >
+                            Clear
+                          </button>
+                        )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="config-group">
+                <h3 className="config-group-title">
+                  Channel &amp; Developer Portal Links
+                </h3>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-merch-sq-dash">Square Seller Dashboard</label>
+                    <input
+                      id="cfg-merch-sq-dash"
+                      className="input mono"
+                      value={merchantSquareDashboardUrl}
+                      onChange={(e) =>
+                        setMerchantSquareDashboardUrl(e.target.value)
+                      }
+                      placeholder="https://app.squareup.com/dashboard/"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-merch-sq-dev">Square Developer Console</label>
+                    <input
+                      id="cfg-merch-sq-dev"
+                      className="input mono"
+                      value={merchantSquareDevUrl}
+                      onChange={(e) => setMerchantSquareDevUrl(e.target.value)}
+                      placeholder="https://developer.squareup.com/apps"
+                    />
+                  </div>
+                </div>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-merch-ebay-dash">eBay Seller Hub</label>
+                    <input
+                      id="cfg-merch-ebay-dash"
+                      className="input mono"
+                      value={merchantEbaySellerUrl}
+                      onChange={(e) => setMerchantEbaySellerUrl(e.target.value)}
+                      placeholder="https://www.ebay.com/sh/ovw"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-merch-ebay-dev">eBay Developer Portal</label>
+                    <input
+                      id="cfg-merch-ebay-dev"
+                      className="input mono"
+                      value={merchantEbayDevUrl}
+                      onChange={(e) => setMerchantEbayDevUrl(e.target.value)}
+                      placeholder="https://developer.ebay.com/my/keys"
+                    />
+                  </div>
+                </div>
+                <div className="field">
+                  <label htmlFor="cfg-merch-posh">Poshmark Closet / Seller URL</label>
+                  <input
+                    id="cfg-merch-posh"
+                    className="input mono"
+                    value={merchantPoshmarkUrl}
+                    onChange={(e) => setMerchantPoshmarkUrl(e.target.value)}
+                    placeholder="https://poshmark.com/closet"
+                  />
+                </div>
+              </div>
+            </>
+          )}
+
           {tab === "apps" && (
             <>
               <div className="config-group">

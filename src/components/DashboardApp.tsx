@@ -4,9 +4,11 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
+  BookOpen,
   Boxes,
   Camera,
   CheckCircle2,
+  Code2,
   Compass,
   Container,
   Database,
@@ -14,8 +16,11 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Flame,
+  GitBranch,
   Globe,
   Home,
+  KeyRound,
   LayoutDashboard,
   Moon,
   Network,
@@ -26,6 +31,8 @@ import {
   Settings,
   Shield,
   ShieldAlert,
+  ShoppingBag,
+  Store,
   Sun,
   Terminal,
   Tv,
@@ -310,6 +317,7 @@ export function DashboardApp({
   const budgetMod = data?.apps.budget;
   const garageMod = data?.apps.garage;
   const travelMod = data?.apps.travel;
+  const merchantMod = data?.merchant;
   const pveMod = data?.infra.proxmox;
   const agMod = data?.infra.adguard;
   const dockerMod = data?.infra.docker;
@@ -999,6 +1007,439 @@ export function DashboardApp({
                   </article>
                 </div>
               </section>
+
+              {/* ===== Section 2.5: Production Webstore (Untitled Merchant on Firebase) ===== */}
+              {data.settings.merchantEnabled && (() => {
+                const m = merchantMod?.data;
+                const merchantTitle = m?.name || data.settings.merchantName || "Untitled Merchant";
+                const fbId = m?.firebaseProjectId || data.settings.merchantFirebaseProjectId.trim() || null;
+                const fbBase = fbId
+                  ? `https://console.firebase.google.com/project/${encodeURIComponent(fbId)}`
+                  : "https://console.firebase.google.com";
+                const storeProbe = m?.storeProbe || null;
+                const appProbe = m?.appProbe || null;
+                const deploy = m?.deploy || null;
+
+                return (
+                  <section className="section-block" aria-label={merchantTitle}>
+                    <div className="section-header">
+                      <h2 className="section-title">
+                        Production · {merchantTitle}
+                        <span className="mono" style={{ fontWeight: 500 }}>
+                          · Firebase
+                        </span>
+                      </h2>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => openSettings("merchant")}
+                      >
+                        <Settings size={13} />
+                        Configure
+                      </button>
+                    </div>
+
+                    <article className="card merchant-card">
+                      <div className="card-head">
+                        <div className="card-title-group">
+                          <div className="app-badge merchant">
+                            <Store size={17} />
+                          </div>
+                          <div style={{ minWidth: 0 }}>
+                            <h3 className="card-title">{merchantTitle}</h3>
+                            <div className="card-sub">
+                              eBay · Square · Poshmark Sync
+                              {storeProbe?.url ? ` · ${getHostnameLabel(storeProbe.url)}` : ""}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="card-head-actions">
+                          {storeProbe ? (
+                            <span
+                              className={`pill ${storeProbe.reachability === "online" ? "pill-ok" : "pill-danger"} mono`}
+                            >
+                              {storeProbe.reachability === "online"
+                                ? `Online${storeProbe.latencyMs !== null ? ` · ${storeProbe.latencyMs}ms` : ""}`
+                                : "Offline"}
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => openSettings("merchant")}
+                            >
+                              Set Live URL
+                            </button>
+                          )}
+                          {storeProbe?.url && (
+                            <a
+                              href={storeProbe.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="card-open-link"
+                            >
+                              Storefront <ArrowUpRight size={13} />
+                            </a>
+                          )}
+                          {appProbe?.url && (
+                            <a
+                              href={appProbe.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="card-open-link"
+                            >
+                              Sync App <ArrowUpRight size={13} />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Live Uptime, Firebase Project & Deploy Strip */}
+                      <div className="merchant-status-grid">
+                        {/* Tile 1: Storefront Uptime */}
+                        <div className="merchant-status-tile">
+                          <div className="merchant-status-top">
+                            <span className="stat-tile-label">Storefront Uptime</span>
+                            <span
+                              className={`status-dot ${
+                                storeProbe
+                                  ? storeProbe.reachability === "online"
+                                    ? "ok"
+                                    : "danger"
+                                  : "muted"
+                              }`}
+                            />
+                          </div>
+                          {storeProbe ? (
+                            <>
+                              <div className="merchant-status-val mono">
+                                {storeProbe.reachability === "online"
+                                  ? `HTTP ${storeProbe.statusCode ?? 200} · ${storeProbe.latencyMs ?? 0}ms`
+                                  : storeProbe.error || "Unreachable"}
+                              </div>
+                              <div className="mini-row-sub mono">
+                                {getHostnameLabel(storeProbe.url)}
+                              </div>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="merchant-inline-cta"
+                              onClick={() => openSettings("merchant")}
+                            >
+                              Add storefront URL for live monitoring →
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Tile 2: Sync App Probe OR Firebase Project */}
+                        {appProbe ? (
+                          <div className="merchant-status-tile">
+                            <div className="merchant-status-top">
+                              <span className="stat-tile-label">Sync App Uptime</span>
+                              <span
+                                className={`status-dot ${
+                                  appProbe.reachability === "online" ? "ok" : "danger"
+                                }`}
+                              />
+                            </div>
+                            <div className="merchant-status-val mono">
+                              {appProbe.reachability === "online"
+                                ? `HTTP ${appProbe.statusCode ?? 200} · ${appProbe.latencyMs ?? 0}ms`
+                                : appProbe.error || "Unreachable"}
+                            </div>
+                            <div className="mini-row-sub mono">
+                              {getHostnameLabel(appProbe.url)}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="merchant-status-tile">
+                            <div className="merchant-status-top">
+                              <span className="stat-tile-label">Firebase Project</span>
+                              <Flame size={13} style={{ color: "var(--status-warn)" }} />
+                            </div>
+                            {fbId ? (
+                              <>
+                                <div className="merchant-status-val mono">{fbId}</div>
+                                <div className="mini-row-sub">
+                                  Console deep-links active below
+                                </div>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="merchant-inline-cta"
+                                onClick={() => openSettings("merchant")}
+                              >
+                                Add Firebase Project ID to deep-link Console →
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Tile 3: Deploy / GitHub CI Status */}
+                        <div className="merchant-status-tile">
+                          <div className="merchant-status-top">
+                            <span className="stat-tile-label">Deploy Status</span>
+                            {deploy ? (
+                              <span
+                                className={`status-dot ${
+                                  deploy.status === "success"
+                                    ? "ok"
+                                    : deploy.status === "failure"
+                                      ? "danger"
+                                      : deploy.status === "running"
+                                        ? "warn"
+                                        : "muted"
+                                }`}
+                              />
+                            ) : (
+                              <GitBranch size={13} style={{ color: "var(--ink-muted)" }} />
+                            )}
+                          </div>
+                          {deploy ? (
+                            <a
+                              href={deploy.htmlUrl || `https://github.com/${deploy.repo}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="merchant-deploy-link"
+                            >
+                              <div className="merchant-status-val mono">
+                                {deploy.error
+                                  ? deploy.error
+                                  : [
+                                      deploy.workflowName || deploy.repo,
+                                      deploy.commitSha,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")}
+                              </div>
+                              <div className="mini-row-sub">
+                                {deploy.commitMessage || deploy.repo}
+                                {deploy.updatedAt
+                                  ? ` · ${formatShortTimestamp(deploy.updatedAt, data.generatedAt)}`
+                                  : ""}
+                              </div>
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              className="merchant-inline-cta"
+                              onClick={() => openSettings("merchant")}
+                            >
+                              Link GitHub repo for live deploy status →
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* 3-Column Launchpad: Sales Channels | Developer Portals | Firebase Ops */}
+                      <div className="merchant-links-grid">
+                        {/* Column 1: Sales & Sync Channels */}
+                        <div className="merchant-link-col">
+                          <div className="ops-subhead">
+                            <span>Sales &amp; Sync Channels</span>
+                          </div>
+                          <div className="merchant-link-list">
+                            <a
+                              href={data.settings.merchantSquareDashboardUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="merchant-link-row"
+                            >
+                              <div className="merchant-link-icon">
+                                <ShoppingBag size={14} />
+                              </div>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div className="mini-row-title">Square Dashboard</div>
+                                <div className="mini-row-sub">Catalog, POS &amp; orders</div>
+                              </div>
+                              <ArrowUpRight size={13} className="service-ext" />
+                            </a>
+
+                            <a
+                              href={data.settings.merchantEbaySellerUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="merchant-link-row"
+                            >
+                              <div className="merchant-link-icon">
+                                <Store size={14} />
+                              </div>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div className="mini-row-title">eBay Seller Hub</div>
+                                <div className="mini-row-sub">Listings, inventory &amp; orders</div>
+                              </div>
+                              <ArrowUpRight size={13} className="service-ext" />
+                            </a>
+
+                            <a
+                              href={data.settings.merchantPoshmarkUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="merchant-link-row"
+                            >
+                              <div className="merchant-link-icon">
+                                <Globe size={14} />
+                              </div>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div className="mini-row-title">Poshmark Closet</div>
+                                <div className="mini-row-sub">Cross-listings &amp; sales</div>
+                              </div>
+                              <ArrowUpRight size={13} className="service-ext" />
+                            </a>
+                          </div>
+                        </div>
+
+                        {/* Column 2: Square & eBay Developer Portals */}
+                        <div className="merchant-link-col">
+                          <div className="ops-subhead">
+                            <span>Square &amp; eBay Dev Portals</span>
+                          </div>
+                          <div className="merchant-link-list">
+                            <a
+                              href={data.settings.merchantSquareDevUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="merchant-link-row"
+                            >
+                              <div className="merchant-link-icon">
+                                <KeyRound size={14} />
+                              </div>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div className="mini-row-title">Square Developer Console</div>
+                                <div className="mini-row-sub">Apps, OAuth tokens &amp; webhooks</div>
+                              </div>
+                              <ArrowUpRight size={13} className="service-ext" />
+                            </a>
+
+                            <a
+                              href="https://developer.squareup.com/explorer/square"
+                              target="_blank"
+                              rel="noreferrer"
+                              className="merchant-link-row"
+                            >
+                              <div className="merchant-link-icon">
+                                <Code2 size={14} />
+                              </div>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div className="mini-row-title">Square API Explorer</div>
+                                <div className="mini-row-sub">Catalog, Inventory &amp; Orders API</div>
+                              </div>
+                              <ArrowUpRight size={13} className="service-ext" />
+                            </a>
+
+                            <a
+                              href={data.settings.merchantEbayDevUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="merchant-link-row"
+                            >
+                              <div className="merchant-link-icon">
+                                <KeyRound size={14} />
+                              </div>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div className="mini-row-title">eBay Developer Portal</div>
+                                <div className="mini-row-sub">Keysets, OAuth &amp; alerts</div>
+                              </div>
+                              <ArrowUpRight size={13} className="service-ext" />
+                            </a>
+
+                            <a
+                              href="https://developer.ebay.com/develop/apis/restful-apis"
+                              target="_blank"
+                              rel="noreferrer"
+                              className="merchant-link-row"
+                            >
+                              <div className="merchant-link-icon">
+                                <BookOpen size={14} />
+                              </div>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div className="mini-row-title">eBay REST API Docs</div>
+                                <div className="mini-row-sub">Inventory &amp; Fulfillment APIs</div>
+                              </div>
+                              <ArrowUpRight size={13} className="service-ext" />
+                            </a>
+                          </div>
+                        </div>
+
+                        {/* Column 3: Firebase Hosting & Backend */}
+                        <div className="merchant-link-col">
+                          <div className="ops-subhead">
+                            <span>Firebase Console</span>
+                            {fbId && <span className="mono">{fbId}</span>}
+                          </div>
+                          <div className="merchant-link-list">
+                            <a
+                              href={fbId ? `${fbBase}/overview` : fbBase}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="merchant-link-row"
+                            >
+                              <div className="merchant-link-icon">
+                                <Flame size={14} />
+                              </div>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div className="mini-row-title">Project Overview</div>
+                                <div className="mini-row-sub">Firebase Console home</div>
+                              </div>
+                              <ArrowUpRight size={13} className="service-ext" />
+                            </a>
+
+                            <a
+                              href={fbId ? `${fbBase}/hosting/sites` : fbBase}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="merchant-link-row"
+                            >
+                              <div className="merchant-link-icon">
+                                <Globe size={14} />
+                              </div>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div className="mini-row-title">Hosting &amp; Domains</div>
+                                <div className="mini-row-sub">Releases, SSL &amp; rollbacks</div>
+                              </div>
+                              <ArrowUpRight size={13} className="service-ext" />
+                            </a>
+
+                            <a
+                              href={fbId ? `${fbBase}/firestore/databases/-default-/data` : fbBase}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="merchant-link-row"
+                            >
+                              <div className="merchant-link-icon">
+                                <Database size={14} />
+                              </div>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div className="mini-row-title">Cloud Firestore</div>
+                                <div className="mini-row-sub">Products, sync logs &amp; rules</div>
+                              </div>
+                              <ArrowUpRight size={13} className="service-ext" />
+                            </a>
+
+                            <a
+                              href={fbId ? `${fbBase}/functions` : fbBase}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="merchant-link-row"
+                            >
+                              <div className="merchant-link-icon">
+                                <Terminal size={14} />
+                              </div>
+                              <div style={{ minWidth: 0, flex: 1 }}>
+                                <div className="mini-row-title">Functions &amp; Logs</div>
+                                <div className="mini-row-sub">Sync jobs &amp; webhook logs</div>
+                              </div>
+                              <ArrowUpRight size={13} className="service-ext" />
+                            </a>
+                          </div>
+                        </div>
+                      </div>
+                    </article>
+                  </section>
+                );
+              })()}
 
               {/* ===== Section 3: Homelab Quick-Launch Services ===== */}
               <section className="section-block" aria-label="Homelab Services">

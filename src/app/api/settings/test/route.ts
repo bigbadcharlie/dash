@@ -4,6 +4,7 @@ import {
   collectBudget,
   collectDocker,
   collectGarage,
+  collectMerchant,
   collectProxmox,
   collectSemaphore,
   collectTravel,
@@ -22,7 +23,8 @@ type TestTarget =
   | "adguard"
   | "docker"
   | "updater"
-  | "semaphore";
+  | "semaphore"
+  | "merchant";
 
 interface TestRequestBody {
   target?: TestTarget;
@@ -45,6 +47,12 @@ interface TestRequestBody {
     semaphoreUrl?: string;
     semaphoreProjectId?: string;
     semaphoreToken?: string;
+    merchantName?: string;
+    merchantStoreUrl?: string;
+    merchantAppUrl?: string;
+    merchantFirebaseProjectId?: string;
+    merchantGithubRepo?: string;
+    merchantGithubToken?: string;
   };
 }
 
@@ -95,6 +103,16 @@ export async function POST(req: NextRequest) {
         ? ov.semaphoreToken.trim()
         : base.semaphoreToken,
       semaphoreEnabled: true,
+      merchantEnabled: true,
+      merchantName: ov.merchantName?.trim() || base.merchantName,
+      merchantStoreUrl: ov.merchantStoreUrl?.trim() ?? base.merchantStoreUrl,
+      merchantAppUrl: ov.merchantAppUrl?.trim() ?? base.merchantAppUrl,
+      merchantFirebaseProjectId:
+        ov.merchantFirebaseProjectId?.trim() ?? base.merchantFirebaseProjectId,
+      merchantGithubRepo: ov.merchantGithubRepo?.trim() ?? base.merchantGithubRepo,
+      merchantGithubToken: ov.merchantGithubToken?.trim()
+        ? ov.merchantGithubToken.trim()
+        : base.merchantGithubToken,
     };
 
     switch (target) {
@@ -209,6 +227,59 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           ok: false,
           message: res.error || "Unable to reach Semaphore UI.",
+        });
+      }
+      case "merchant": {
+        const res = await collectMerchant(merged);
+        if (res.state !== "ok" || !res.data) {
+          return NextResponse.json({
+            ok: false,
+            message: res.error || "Unable to check Untitled Merchant.",
+          });
+        }
+        const parts: string[] = [];
+        let ok = true;
+        if (res.data.storeProbe) {
+          if (res.data.storeProbe.reachability === "online") {
+            parts.push(
+              `Storefront OK (${res.data.storeProbe.statusCode ?? 200}, ${res.data.storeProbe.latencyMs ?? 0}ms)`
+            );
+          } else {
+            ok = false;
+            parts.push(`Storefront offline (${res.data.storeProbe.error})`);
+          }
+        }
+        if (res.data.appProbe) {
+          if (res.data.appProbe.reachability === "online") {
+            parts.push(
+              `Sync App OK (${res.data.appProbe.statusCode ?? 200}, ${res.data.appProbe.latencyMs ?? 0}ms)`
+            );
+          } else {
+            ok = false;
+            parts.push(`Sync App offline (${res.data.appProbe.error})`);
+          }
+        }
+        if (res.data.deploy) {
+          if (res.data.deploy.error) {
+            ok = false;
+            parts.push(`GitHub: ${res.data.deploy.error}`);
+          } else {
+            parts.push(
+              `GitHub: ${res.data.deploy.workflowName || res.data.deploy.repo} (${res.data.deploy.commitSha || res.data.deploy.status})`
+            );
+          }
+        }
+        if (parts.length === 0) {
+          return NextResponse.json({
+            ok: false,
+            message:
+              "Enter a Storefront URL, Firebase Project ID, or GitHub repo to test live monitoring.",
+          });
+        }
+        return NextResponse.json({
+          ok,
+          latencyMs: res.latencyMs,
+          message: parts.join(" · "),
         });
       }
       default:

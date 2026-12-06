@@ -88,6 +88,22 @@ export interface DashPublicSettings {
   semaphoreTokenConfigured: boolean;
   semaphoreTokenSource: "settings" | "env" | "none";
   semaphoreTokenPreview: string | null;
+
+  // Production Webstore (Untitled Merchant on Firebase)
+  merchantEnabled: boolean;
+  merchantName: string;
+  merchantStoreUrl: string;
+  merchantAppUrl: string;
+  merchantFirebaseProjectId: string;
+  merchantGithubRepo: string;
+  merchantGithubTokenConfigured: boolean;
+  merchantGithubTokenSource: "settings" | "env" | "none";
+  merchantGithubTokenPreview: string | null;
+  merchantSquareDashboardUrl: string;
+  merchantSquareDevUrl: string;
+  merchantEbaySellerUrl: string;
+  merchantEbayDevUrl: string;
+  merchantPoshmarkUrl: string;
 }
 
 export interface ResolvedDashConfig extends DashPublicSettings {
@@ -96,6 +112,7 @@ export interface ResolvedDashConfig extends DashPublicSettings {
   adguardPassword: string | null;
   updaterToken: string | null;
   semaphoreToken: string | null;
+  merchantGithubToken: string | null;
 }
 
 export interface BudgetSummary {
@@ -292,7 +309,14 @@ export interface ModuleResult<T> {
 export interface AttentionItem {
   id: string;
   severity: "critical" | "warning" | "info";
-  source: "budget" | "garage" | "proxmox" | "adguard" | "docker" | "semaphore";
+  source:
+    | "budget"
+    | "garage"
+    | "proxmox"
+    | "adguard"
+    | "docker"
+    | "semaphore"
+    | "merchant";
   sourceLabel: string;
   title: string;
   detail: string;
@@ -378,6 +402,35 @@ export interface SemaphoreSummary {
   trivy: TrivyScanSummary | null;
 }
 
+export interface MerchantEndpointProbe {
+  label: string;
+  url: string;
+  reachability: "online" | "offline" | "unconfigured";
+  statusCode: number | null;
+  latencyMs: number | null;
+  error: string | null;
+}
+
+export interface MerchantDeployStatus {
+  repo: string;
+  workflowName: string | null;
+  status: "success" | "failure" | "running" | "neutral" | "unknown";
+  conclusion: string | null;
+  commitSha: string | null;
+  commitMessage: string | null;
+  updatedAt: string | null;
+  htmlUrl: string | null;
+  error: string | null;
+}
+
+export interface MerchantSummary {
+  name: string;
+  firebaseProjectId: string | null;
+  storeProbe: MerchantEndpointProbe | null;
+  appProbe: MerchantEndpointProbe | null;
+  deploy: MerchantDeployStatus | null;
+}
+
 export interface DashboardPayload {
   generatedAt: string;
   fromCache: boolean;
@@ -388,6 +441,7 @@ export interface DashboardPayload {
     garage: ModuleResult<GarageSummary>;
     travel: ModuleResult<TravelSummary>;
   };
+  merchant: ModuleResult<MerchantSummary>;
   infra: {
     proxmox: ModuleResult<ProxmoxSummary>;
     adguard: ModuleResult<AdGuardSummary>;

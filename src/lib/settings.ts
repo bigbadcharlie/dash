@@ -47,6 +47,18 @@ const DEFAULTS = {
   semaphorePublicUrl: "https://ops.home.arpa",
   semaphoreProjectId: "",
   semaphoreEnabled: true,
+
+  merchantEnabled: true,
+  merchantName: "Untitled Merchant",
+  merchantStoreUrl: "",
+  merchantAppUrl: "",
+  merchantFirebaseProjectId: "",
+  merchantGithubRepo: "",
+  merchantSquareDashboardUrl: "https://app.squareup.com/dashboard/",
+  merchantSquareDevUrl: "https://developer.squareup.com/apps",
+  merchantEbaySellerUrl: "https://www.ebay.com/sh/ovw",
+  merchantEbayDevUrl: "https://developer.ebay.com/my/keys",
+  merchantPoshmarkUrl: "https://poshmark.com/closet",
 };
 
 function readRawMap(): Record<string, string> {
@@ -152,6 +164,7 @@ export function getResolvedConfig(): ResolvedDashConfig {
   const agPass = resolveSecret(map, "adguard_password", "ADGUARD_PASSWORD");
   const updTok = resolveSecret(map, "updater_token", "UPDATER_TOKEN");
   const semTok = resolveSecret(map, "semaphore_token", "SEMAPHORE_API_TOKEN");
+  const merchGhTok = resolveSecret(map, "merchant_github_token", "MERCHANT_GITHUB_TOKEN");
 
   return {
     title: resolveString(map, "title", null, DEFAULTS.title) || DEFAULTS.title,
@@ -214,6 +227,22 @@ export function getResolvedConfig(): ResolvedDashConfig {
     semaphoreTokenConfigured: Boolean(semTok.value),
     semaphoreTokenSource: semTok.source,
     semaphoreTokenPreview: semTok.value ? maskSecret(semTok.value) : null,
+
+    merchantEnabled: resolveBool(map, "merchant_enabled", null, DEFAULTS.merchantEnabled),
+    merchantName: resolveString(map, "merchant_name", "MERCHANT_NAME", DEFAULTS.merchantName) || DEFAULTS.merchantName,
+    merchantStoreUrl: resolveString(map, "merchant_store_url", "MERCHANT_STORE_URL", DEFAULTS.merchantStoreUrl),
+    merchantAppUrl: resolveString(map, "merchant_app_url", "MERCHANT_APP_URL", DEFAULTS.merchantAppUrl),
+    merchantFirebaseProjectId: resolveString(map, "merchant_firebase_project_id", "MERCHANT_FIREBASE_PROJECT_ID", DEFAULTS.merchantFirebaseProjectId),
+    merchantGithubRepo: resolveString(map, "merchant_github_repo", "MERCHANT_GITHUB_REPO", DEFAULTS.merchantGithubRepo),
+    merchantGithubToken: merchGhTok.value,
+    merchantGithubTokenConfigured: Boolean(merchGhTok.value),
+    merchantGithubTokenSource: merchGhTok.source,
+    merchantGithubTokenPreview: merchGhTok.value ? maskSecret(merchGhTok.value) : null,
+    merchantSquareDashboardUrl: resolveString(map, "merchant_square_dashboard_url", null, DEFAULTS.merchantSquareDashboardUrl) || DEFAULTS.merchantSquareDashboardUrl,
+    merchantSquareDevUrl: resolveString(map, "merchant_square_dev_url", null, DEFAULTS.merchantSquareDevUrl) || DEFAULTS.merchantSquareDevUrl,
+    merchantEbaySellerUrl: resolveString(map, "merchant_ebay_seller_url", null, DEFAULTS.merchantEbaySellerUrl) || DEFAULTS.merchantEbaySellerUrl,
+    merchantEbayDevUrl: resolveString(map, "merchant_ebay_dev_url", null, DEFAULTS.merchantEbayDevUrl) || DEFAULTS.merchantEbayDevUrl,
+    merchantPoshmarkUrl: resolveString(map, "merchant_poshmark_url", null, DEFAULTS.merchantPoshmarkUrl) || DEFAULTS.merchantPoshmarkUrl,
   };
 }
 
@@ -225,6 +254,7 @@ export function getPublicSettings(): DashPublicSettings {
     adguardPassword: _ap,
     updaterToken: _ut,
     semaphoreToken: _st,
+    merchantGithubToken: _mgt,
     ...pub
   } = full;
   void _bt;
@@ -232,6 +262,7 @@ export function getPublicSettings(): DashPublicSettings {
   void _ap;
   void _ut;
   void _st;
+  void _mgt;
   return pub;
 }
 
@@ -256,6 +287,16 @@ export function updateSettings(payload: Record<string, unknown>): DashPublicSett
     ["semaphoreUrl", "semaphore_url"],
     ["semaphorePublicUrl", "semaphore_public_url"],
     ["semaphoreProjectId", "semaphore_project_id"],
+    ["merchantName", "merchant_name"],
+    ["merchantStoreUrl", "merchant_store_url"],
+    ["merchantAppUrl", "merchant_app_url"],
+    ["merchantFirebaseProjectId", "merchant_firebase_project_id"],
+    ["merchantGithubRepo", "merchant_github_repo"],
+    ["merchantSquareDashboardUrl", "merchant_square_dashboard_url"],
+    ["merchantSquareDevUrl", "merchant_square_dev_url"],
+    ["merchantEbaySellerUrl", "merchant_ebay_seller_url"],
+    ["merchantEbayDevUrl", "merchant_ebay_dev_url"],
+    ["merchantPoshmarkUrl", "merchant_poshmark_url"],
   ];
 
   for (const [field, dbKey] of stringMap) {
@@ -270,6 +311,7 @@ export function updateSettings(payload: Record<string, unknown>): DashPublicSett
     ["dockerEnabled", "docker_enabled"],
     ["updaterEnabled", "updater_enabled"],
     ["semaphoreEnabled", "semaphore_enabled"],
+    ["merchantEnabled", "merchant_enabled"],
   ];
   for (const [field, dbKey] of boolMap) {
     if (typeof payload[field] === "boolean") {
@@ -297,6 +339,7 @@ export function updateSettings(payload: Record<string, unknown>): DashPublicSett
     ["adguardPassword", "clearAdguardPassword", "adguard_password"],
     ["updaterToken", "clearUpdaterToken", "updater_token"],
     ["semaphoreToken", "clearSemaphoreToken", "semaphore_token"],
+    ["merchantGithubToken", "clearMerchantGithubToken", "merchant_github_token"],
   ];
   for (const [field, clearFlag, dbKey] of secretMap) {
     if (payload[clearFlag] === true) {

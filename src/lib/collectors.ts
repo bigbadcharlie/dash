@@ -13,6 +13,9 @@ import type {
   DockerContainerItem,
   DockerSummary,
   GarageSummary,
+  MerchantDeployStatus,
+  MerchantEndpointProbe,
+  MerchantSummary,
   ModuleResult,
   ProxmoxGuest,
   ProxmoxSummary,
@@ -599,8 +602,9 @@ function buildAttentionList(params: {
   adguard: ModuleResult<AdGuardSummary>;
   docker: ModuleResult<DockerSummary>;
   semaphore: ModuleResult<SemaphoreSummary>;
+  merchant: ModuleResult<MerchantSummary>;
 }): AttentionItem[] {
-  const { config, budget, garage, proxmox, adguard, docker, semaphore } = params;
+  const { config, budget, garage, proxmox, adguard, docker, semaphore, merchant } = params;
   const items: AttentionItem[] = [];
 
   // 1. GarageLog overdue / due soon maintenance & compliance
@@ -763,6 +767,46 @@ function buildAttentionList(params: {
           href: config.semaphorePublicUrl,
         });
       }
+    }
+  }
+
+  // 7. Production Webstore (Untitled Merchant) outages & deploy failures
+  if (merchant.state === "ok" && merchant.data) {
+    const m = merchant.data;
+    if (m.storeProbe && m.storeProbe.reachability === "offline") {
+      items.push({
+        id: "merchant-store-offline",
+        severity: "critical",
+        source: "merchant",
+        sourceLabel: m.name,
+        title: `${m.name} storefront is unreachable`,
+        detail: m.storeProbe.error || m.storeProbe.url,
+        href: m.storeProbe.url,
+      });
+    }
+    if (m.appProbe && m.appProbe.reachability === "offline") {
+      items.push({
+        id: "merchant-app-offline",
+        severity: "critical",
+        source: "merchant",
+        sourceLabel: m.name,
+        title: `${m.name} sync app is unreachable`,
+        detail: m.appProbe.error || m.appProbe.url,
+        href: m.appProbe.url,
+      });
+    }
+    if (m.deploy && m.deploy.status === "failure") {
+      items.push({
+        id: "merchant-deploy-fail",
+        severity: "warning",
+        source: "merchant",
+        sourceLabel: m.name,
+        title: `${m.name} deploy workflow failed`,
+        detail: [m.deploy.workflowName, m.deploy.commitSha, m.deploy.commitMessage]
+          .filter(Boolean)
+          .join(" · "),
+        href: m.deploy.htmlUrl || `https://github.com/${m.deploy.repo}/actions`,
+      });
     }
   }
 
@@ -1007,6 +1051,187 @@ async function fetchCaddyTopology(
   }
 }
 
+interface GithubWorkflowRunRaw {
+  name?: string;
+  status?: string;
+  conclusion?: string | null;
+  head_sha?: string;
+  head_commit?: { message?: string };
+  updated_at?: string;
+  html_url?: string;
+}
+
+interface GithubCommitRaw {
+  sha?: string;
+  html_url?: string;
+  commit?: {
+    message?: string;
+    committer?: { date?: string };
+  };
+}
+
+async function probeMerchantEndpoint(
+  label: string,
+  url: string
+): Promise<MerchantEndpointProbe> {
+  const res = await probeHttpUrl(url, { timeoutMs: 4500 });
+  return {
+    label,
+    url,
+    reachability: res.ok ? "online" : "offline",
+    statusCode: res.status,
+    latencyMs: res.latencyMs,
+    error: res.ok
+      ? null
+      : res.error || (res.status ? `HTTP ${res.status}` : "Unreachable"),
+  };
+}
+
+async function fetchMerchantDeployStatus(
+  repoRaw: string,
+  token: string | null
+): Promise<MerchantDeployStatus | null> {
+  const repo = repoRaw.trim().replace(/^https?:\/\/github\.com\//i, "").replace(/\/+$/, "");
+  if (!repo || !/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(repo)) {
+    return null;
+  }
+
+  const headers: Record<string, string> = {
+    "User-Agent": "HomeHub-Dash",
+    Accept: "application/vnd.github+json",
+  };
+  if (token?.trim()) {
+    headers.Authorization = `Bearer ${token.trim()}`;
+  }
+
+  try {
+    const [runsRes, commitsRes] = await Promise.all([
+      requestJson<{ workflow_runs?: GithubWorkflowRunRaw[] }>(
+        `https://api.github.com/repos/${repo}/actions/runs?per_page=1`,
+        { headers, timeoutMs: 4500 }
+      ).catch(() => null),
+      requestJson<GithubCommitRaw[]>(
+        `https://api.github.com/repos/${repo}/commits?per_page=1`,
+        { headers, timeoutMs: 4500 }
+      ).catch(() => null),
+    ]);
+
+    const run = runsRes?.data?.workflow_runs?.[0] || null;
+    const commit = Array.isArray(commitsRes?.data) ? commitsRes.data[0] : null;
+
+    if (!run && !commit) {
+      return {
+        repo,
+        workflowName: null,
+        status: "unknown",
+        conclusion: null,
+        commitSha: null,
+        commitMessage: null,
+        updatedAt: null,
+        htmlUrl: `https://github.com/${repo}`,
+        error: "Unable to read GitHub repo (add a read-only token if private)",
+      };
+    }
+
+    let status: MerchantDeployStatus["status"] = "neutral";
+    if (run) {
+      const s = (run.status || "").toLowerCase();
+      const c = (run.conclusion || "").toLowerCase();
+      if (s === "in_progress" || s === "queued" || s === "waiting") {
+        status = "running";
+      } else if (c === "success") {
+        status = "success";
+      } else if (c === "failure" || c === "timed_out" || c === "action_required") {
+        status = "failure";
+      } else {
+        status = "neutral";
+      }
+    }
+
+    const rawMsg =
+      run?.head_commit?.message || commit?.commit?.message || null;
+    const firstLineMsg = rawMsg ? rawMsg.split("\n")[0].trim() : null;
+    const sha = (run?.head_sha || commit?.sha || "").slice(0, 7) || null;
+
+    return {
+      repo,
+      workflowName: run?.name || (commit ? "Latest Commit" : null),
+      status,
+      conclusion: run?.conclusion || null,
+      commitSha: sha,
+      commitMessage: firstLineMsg,
+      updatedAt: run?.updated_at || commit?.commit?.committer?.date || null,
+      htmlUrl: run?.html_url || commit?.html_url || `https://github.com/${repo}`,
+      error: null,
+    };
+  } catch (err) {
+    return {
+      repo,
+      workflowName: null,
+      status: "unknown",
+      conclusion: null,
+      commitSha: null,
+      commitMessage: null,
+      updatedAt: null,
+      htmlUrl: `https://github.com/${repo}`,
+      error: errMsg(err),
+    };
+  }
+}
+
+export async function collectMerchant(
+  config: ResolvedDashConfig
+): Promise<ModuleResult<MerchantSummary>> {
+  const fetchedAt = new Date().toISOString();
+
+  if (!config.merchantEnabled) {
+    return {
+      state: "unconfigured",
+      data: null,
+      error: "Untitled Merchant section is disabled in Settings.",
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+
+  const started = Date.now();
+  const projectId = config.merchantFirebaseProjectId.trim() || null;
+  const storeUrl =
+    config.merchantStoreUrl.trim() ||
+    (projectId ? `https://${projectId}.web.app` : "");
+  const appUrlRaw = config.merchantAppUrl.trim();
+  const appUrl = appUrlRaw && appUrlRaw !== storeUrl ? appUrlRaw : "";
+
+  const [storeProbe, appProbe, deploy] = await Promise.all([
+    storeUrl
+      ? probeMerchantEndpoint("Storefront", storeUrl)
+      : Promise.resolve(null),
+    appUrl
+      ? probeMerchantEndpoint("Sync App", appUrl)
+      : Promise.resolve(null),
+    config.merchantGithubRepo.trim()
+      ? fetchMerchantDeployStatus(
+          config.merchantGithubRepo,
+          config.merchantGithubToken
+        )
+      : Promise.resolve(null),
+  ]);
+
+  return {
+    state: "ok",
+    data: {
+      name: config.merchantName.trim() || "Untitled Merchant",
+      firebaseProjectId: projectId,
+      storeProbe,
+      appProbe,
+      deploy,
+    },
+    error: null,
+    latencyMs: Date.now() - started,
+    fetchedAt,
+  };
+}
+
 export async function getDashboardData(forceRefresh = false): Promise<DashboardPayload> {
   const now = Date.now();
   if (
@@ -1024,6 +1249,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     budget,
     garage,
     travel,
+    merchant,
     proxmox,
     adguard,
     docker,
@@ -1035,6 +1261,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     collectBudget(config),
     collectGarage(config),
     collectTravel(config),
+    collectMerchant(config),
     collectProxmox(config),
     collectAdGuard(config),
     collectDocker(config),
@@ -1052,6 +1279,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     adguard,
     docker,
     semaphore,
+    merchant,
   });
 
   const payload: DashboardPayload = {
@@ -1060,6 +1288,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     settings: publicSettings,
     attention,
     apps: { budget, garage, travel },
+    merchant,
     infra: { proxmox, adguard, docker, updater, semaphore, caddy },
     services,
   };

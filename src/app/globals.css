@@ -2098,3 +2098,138 @@ a {
     gap: 20px;
   }
 }
+
+/* ===== Production Webstore (Untitled Merchant) Section ===== */
+.app-badge.merchant {
+  background: var(--status-warn-bg);
+  color: var(--status-warn);
+}
+
+.merchant-card {
+  gap: 14px;
+}
+
+.merchant-status-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.merchant-status-tile {
+  background: var(--bg-inset);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.merchant-status-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.merchant-status-val {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.merchant-deploy-link {
+  text-decoration: none;
+  color: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.merchant-deploy-link:hover .merchant-status-val {
+  color: var(--accent-primary);
+}
+
+.merchant-inline-cta {
+  border: none;
+  background: transparent;
+  padding: 2px 0 0;
+  text-align: left;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-primary);
+  cursor: pointer;
+}
+
+.merchant-inline-cta:hover {
+  text-decoration: underline;
+}
+
+.merchant-links-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.merchant-link-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.merchant-link-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.merchant-link-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-inset);
+  border: 1px solid transparent;
+  text-decoration: none;
+  color: inherit;
+  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.14s ease;
+}
+
+.merchant-link-row:hover {
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+}
+
+.merchant-link-row:hover .service-ext {
+  opacity: 1;
+  color: var(--ink-primary);
+}
+
+.merchant-link-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+@media (max-width: 980px) {
+  .merchant-status-grid,
+  .merchant-links-grid {
+    grid-template-columns: 1fr;
+  }
+}
