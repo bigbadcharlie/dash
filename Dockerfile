@@ -18,7 +18,16 @@ ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 ENV DATA_DIR=/app/data
 
-RUN mkdir -p /app/data && chown -R node:node /app
+RUN apk upgrade --no-cache \
+    && rm -rf /usr/local/lib/node_modules/npm \
+              /usr/local/lib/node_modules/corepack \
+              /usr/local/bin/npm \
+              /usr/local/bin/npx \
+              /usr/local/bin/corepack \
+              /opt/yarn* \
+              /usr/local/bin/yarn \
+              /usr/local/bin/yarnpkg \
+    && mkdir -p /app/data && chown -R node:node /app
 
 COPY --from=builder --chown=node:node /app/public ./public
 COPY --from=builder --chown=node:node /app/.next/standalone ./
