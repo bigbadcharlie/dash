@@ -18,6 +18,7 @@ import {
   Home,
   LayoutDashboard,
   Moon,
+  Network,
   Play,
   Plus,
   RefreshCw,
@@ -43,6 +44,7 @@ import {
 } from "./SemaphoreTaskModal";
 import { SettingsDrawer, type SettingsTab } from "./SettingsDrawer";
 import { SuiteBar } from "./SuiteBar";
+import { TopologyView } from "./TopologyView";
 
 function formatMoney(value: number | null | undefined, symbol = "$"): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
@@ -179,13 +181,14 @@ export function DashboardApp({
     initialData.settings.defaultPrivacyBlur
   );
 
+  const [activeView, setActiveView] = useState<"overview" | "topology">("overview");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("apps");
   const [dockerFilter, setDockerFilter] = useState<"all" | "running" | "issues">("all");
   const [rebuildingStack, setRebuildingStack] = useState<UpdaterStack | null>(null);
   const [semaphoreModal, setSemaphoreModal] = useState<SemaphoreModalTarget | null>(null);
 
-  // Sync saved theme & privacy preference from browser localStorage after hydration
+  // Sync saved theme, privacy preference & URL hash view from browser after hydration
   useEffect(() => {
     const syncPrefs = () => {
       const storedTheme = window.localStorage.getItem("dash_theme");
@@ -201,10 +204,28 @@ export function DashboardApp({
       if (savedPrivacy === "1" || savedPrivacy === "0") {
         setPrivacyBlur(savedPrivacy === "1");
       }
+      if (window.location.hash === "#topology") {
+        setActiveView("topology");
+      }
+    };
+    const onHash = () => {
+      setActiveView(window.location.hash === "#topology" ? "topology" : "overview");
     };
     const frame = window.requestAnimationFrame(syncPrefs);
-    return () => window.cancelAnimationFrame(frame);
+    window.addEventListener("hashchange", onHash);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener("hashchange", onHash);
+    };
   }, []);
+
+  function switchView(next: "overview" | "topology") {
+    setActiveView(next);
+    const nextHash = next === "topology" ? "#topology" : "";
+    if (window.location.hash !== nextHash) {
+      window.history.replaceState(null, "", nextHash || window.location.pathname);
+    }
+  }
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -345,6 +366,31 @@ export function DashboardApp({
             </div>
           </div>
 
+          <div className="view-switcher" role="tablist" aria-label="Dashboard view">
+            <button
+              id="view-overview-btn"
+              type="button"
+              role="tab"
+              aria-selected={activeView === "overview"}
+              className={`view-switch-btn ${activeView === "overview" ? "active" : ""}`}
+              onClick={() => switchView("overview")}
+            >
+              <LayoutDashboard size={14} />
+              Overview
+            </button>
+            <button
+              id="view-topology-btn"
+              type="button"
+              role="tab"
+              aria-selected={activeView === "topology"}
+              className={`view-switch-btn ${activeView === "topology" ? "active" : ""}`}
+              onClick={() => switchView("topology")}
+            >
+              <Network size={14} />
+              Topology
+            </button>
+          </div>
+
           <div className="topbar-controls">
             {syncTimeStr && (
               <span className="sync-stamp" title="Last refreshed">
@@ -403,7 +449,7 @@ export function DashboardApp({
         </div>
       </header>
 
-      <main className="dash-main">
+      <main className={`dash-main ${activeView === "topology" ? "dash-main-wide" : ""}`}>
         {loadError && (
           <div className="module-notice error">
             <div className="module-notice-title">Unable to load dashboard</div>
@@ -411,6 +457,14 @@ export function DashboardApp({
           </div>
         )}
 
+        {activeView === "topology" ? (
+          <TopologyView
+            data={data}
+            onSelectRebuild={(stack) => setRebuildingStack(stack)}
+            onOpenSettings={openSettings}
+          />
+        ) : (
+          <>
               {/* ===== Section 1: Daily "Needs Attention" Briefing ===== */}
               <section className="section-block" aria-label="Daily Briefing">
                 {data.attention.length === 0 ? (
@@ -1708,6 +1762,8 @@ export function DashboardApp({
                   )}
                 </article>
               </section>
+          </>
+        )}
       </main>
 
       <SettingsDrawer

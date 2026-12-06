@@ -8,6 +8,7 @@ import type {
   AdGuardSummary,
   AttentionItem,
   BudgetSummary,
+  CaddyTopologySummary,
   DashboardPayload,
   DockerContainerItem,
   DockerSummary,
@@ -236,6 +237,7 @@ export async function collectProxmox(
       memUsedBytes: Number(raw.mem) || 0,
       memTotalBytes: Number(raw.maxmem) || 0,
       uptimeSec: Number(raw.uptime) || 0,
+      ip: null,
     });
 
     const guests: ProxmoxGuest[] = [
@@ -246,6 +248,75 @@ export async function collectProxmox(
         .filter((g) => !g.template)
         .map((g) => toGuest(g, "lxc")),
     ].sort((a, b) => a.vmid - b.vmid);
+
+    // Best-effort LAN IP discovery for running guests (LXC interfaces / QEMU guest agent)
+    const pickLanIp = (candidates: string[]): string | null => {
+      const cleaned = candidates
+        .map((c) => c.split("/")[0].trim())
+        .filter(
+          (ip) =>
+            /^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip) &&
+            !ip.startsWith("127.") &&
+            !ip.startsWith("169.254.")
+        );
+      return (
+        cleaned.find((ip) => ip.startsWith("192.168.") || ip.startsWith("10.")) ||
+        cleaned.find((ip) => !ip.startsWith("172.17.") && !ip.startsWith("172.18.")) ||
+        cleaned[0] ||
+        null
+      );
+    };
+
+    const fastOpts = { ...opts, timeoutMs: 1800 };
+    await Promise.all(
+      guests.map(async (guest) => {
+        if (guest.status !== "running") return;
+        try {
+          if (guest.type === "lxc") {
+            const res = await requestJson<{
+              data?: Array<{ name?: string; inet?: string }>;
+            }>(
+              `${base}/api2/json/nodes/${encodeURIComponent(nodeName)}/lxc/${guest.vmid}/interfaces`,
+              fastOpts
+            );
+            const ips = (res.data.data || [])
+              .filter((iface) => iface.name !== "lo" && iface.inet)
+              .map((iface) => String(iface.inet));
+            guest.ip = pickLanIp(ips);
+          } else {
+            const res = await requestJson<{
+              data?: {
+                result?: Array<{
+                  name?: string;
+                  "ip-addresses"?: Array<{
+                    "ip-address"?: string;
+                    "ip-address-type"?: string;
+                  }>;
+                }>;
+              };
+            }>(
+              `${base}/api2/json/nodes/${encodeURIComponent(nodeName)}/qemu/${guest.vmid}/agent/network-get-interfaces`,
+              fastOpts
+            );
+            const ips: string[] = [];
+            for (const iface of res.data.data?.result || []) {
+              const ifName = (iface.name || "").toLowerCase();
+              if (ifName === "lo" || ifName.startsWith("docker") || ifName.startsWith("br-") || ifName.startsWith("veth")) {
+                continue;
+              }
+              for (const addr of iface["ip-addresses"] || []) {
+                if (addr["ip-address-type"] === "ipv4" && addr["ip-address"]) {
+                  ips.push(addr["ip-address"]);
+                }
+              }
+            }
+            guest.ip = pickLanIp(ips);
+          }
+        } catch {
+          // Guest agent may not be installed or token may lack VM.Monitor — gracefully omit IP
+        }
+      })
+    );
 
     const loadRaw = s.loadavg;
     const loadAvg: [number, number, number] | null =
@@ -379,6 +450,16 @@ interface DockerRawContainer {
   State?: string;
   Status?: string;
   Created?: number;
+  Labels?: Record<string, string>;
+  NetworkSettings?: {
+    Networks?: Record<string, { IPAddress?: string }>;
+  };
+  Ports?: Array<{
+    IP?: string;
+    PrivatePort?: number;
+    PublicPort?: number;
+    Type?: string;
+  }>;
 }
 
 function parseContainerHealth(status: string): DockerContainerItem["health"] {
@@ -416,6 +497,14 @@ export async function collectDocker(
         const rawName = c.Names?.[0] || c.Id.slice(0, 12);
         const name = rawName.replace(/^\/+/, "");
         const status = c.Status || "";
+        const labels = c.Labels || {};
+        const networks = Object.keys(c.NetworkSettings?.Networks || {}).sort();
+        const portSet = new Set<string>();
+        for (const p of c.Ports || []) {
+          if (p.PublicPort && p.PrivatePort) {
+            portSet.add(`${p.PublicPort}→${p.PrivatePort}/${p.Type || "tcp"}`);
+          }
+        }
         return {
           id: c.Id.slice(0, 12),
           name,
@@ -424,6 +513,10 @@ export async function collectDocker(
           status,
           health: parseContainerHealth(status),
           created: Number(c.Created) || 0,
+          composeProject: labels["com.docker.compose.project"] || null,
+          composeService: labels["com.docker.compose.service"] || null,
+          networks,
+          ports: Array.from(portSet).sort(),
         };
       })
       .sort((a, b) => {
@@ -896,6 +989,24 @@ export async function collectSemaphore(
   }
 }
 
+async function fetchCaddyTopology(
+  config: ResolvedDashConfig
+): Promise<CaddyTopologySummary | null> {
+  const base = trimTrailingSlash(config.updaterUrl);
+  const token = config.updaterToken?.trim();
+  if (!config.updaterEnabled || !base || !token) return null;
+  try {
+    const { data } = await requestJson<CaddyTopologySummary>(`${base}/caddy`, {
+      headers: { Authorization: `Bearer ${token}` },
+      timeoutMs: 3000,
+    });
+    if (!data || !Array.isArray(data.routes)) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 export async function getDashboardData(forceRefresh = false): Promise<DashboardPayload> {
   const now = Date.now();
   if (
@@ -918,6 +1029,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     docker,
     updater,
     semaphore,
+    caddy,
     services,
   ] = await Promise.all([
     collectBudget(config),
@@ -928,6 +1040,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     collectDocker(config),
     collectUpdater(config),
     collectSemaphore(config),
+    fetchCaddyTopology(config),
     checkServiceLinks(),
   ]);
 
@@ -947,7 +1060,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     settings: publicSettings,
     attention,
     apps: { budget, garage, travel },
-    infra: { proxmox, adguard, docker, updater, semaphore },
+    infra: { proxmox, adguard, docker, updater, semaphore, caddy },
     services,
   };
 

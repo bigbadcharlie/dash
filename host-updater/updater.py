@@ -29,6 +29,9 @@ APPS_DIR = Path(os.environ.get("APPS_DIR", "/home/ops/homelab/apps")).resolve()
 TRIVY_REPORT_PATH = Path(
     os.environ.get("TRIVY_REPORT_PATH", "/home/ops/.cache/trivy/last-scan.json")
 ).resolve()
+CADDYFILE_PATH = Path(
+    os.environ.get("CADDYFILE_PATH", "/home/ops/homelab/proxy/Caddyfile")
+).resolve()
 UPDATER_TOKEN = os.environ.get("UPDATER_TOKEN", "").strip()
 
 COMPOSE_FILENAMES = (
@@ -38,6 +41,7 @@ COMPOSE_FILENAMES = (
     "compose.yaml",
 )
 STACK_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+IPV4_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 MAX_LOG_CHARS = 65_536
 MAX_JOBS_KEPT = 40
 
@@ -213,6 +217,114 @@ def prune_old_jobs() -> None:
         JOBS.pop(jid, None)
 
 
+def parse_caddyfile(text: str) -> list[dict[str, Any]]:
+    """Parse site blocks and reverse_proxy upstreams from a Caddyfile."""
+    blocks: list[tuple[str, list[str]]] = []
+    depth = 0
+    current_header = ""
+    current_lines: list[str] = []
+
+    for raw_line in text.splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+
+        opens = line.count("{")
+        closes = line.count("}")
+
+        if depth == 0:
+            if "{" in line:
+                header = line.split("{", 1)[0].strip()
+                rest = line.split("{", 1)[1].strip()
+                current_header = header
+                current_lines = []
+                depth += opens - closes
+                if rest and rest != "}":
+                    current_lines.append(rest.rstrip("}").strip())
+                if depth <= 0:
+                    blocks.append((current_header, current_lines))
+                    depth = 0
+                    current_header = ""
+                    current_lines = []
+            continue
+
+        current_lines.append(line)
+        depth += opens - closes
+        if depth <= 0:
+            blocks.append((current_header, current_lines))
+            depth = 0
+            current_header = ""
+            current_lines = []
+
+    routes: list[dict[str, Any]] = []
+    for header, body_lines in blocks:
+        # Skip global options `{ ... }` and reusable snippets `(step_tls) { ... }`
+        if not header or header.startswith("("):
+            continue
+
+        body_joined = "\n".join(body_lines)
+        body_lower = body_joined.lower()
+
+        upstreams: list[str] = []
+        for bl in body_lines:
+            if bl.startswith("reverse_proxy"):
+                tokens = bl.replace("{", " ").split()[1:]
+                for tok in tokens:
+                    # Skip Caddy path/named matchers
+                    if tok.startswith("@") or tok.startswith("/"):
+                        continue
+                    upstreams.append(tok)
+                    break
+
+        if not upstreams:
+            continue
+
+        upstream = upstreams[0]
+        clean_up = re.sub(r"^https?://", "", upstream).split("/", 1)[0]
+        if ":" in clean_up:
+            target_host, target_port = clean_up.rsplit(":", 1)
+        else:
+            target_host, target_port = clean_up, ""
+
+        target_kind = "lan" if IPV4_RE.match(target_host) else "docker"
+
+        # Parse one or more site addresses separated by spaces/commas
+        raw_sites = [s.strip().rstrip(",") for s in header.split() if s.strip().rstrip(",")]
+        for site in raw_sites:
+            explicit_http = site.startswith("http://")
+            host = re.sub(r"^https?://", "", site).split("/", 1)[0]
+            if not host or host.startswith(":"):
+                continue
+
+            if explicit_http:
+                tls_mode = "http"
+                url = f"http://{host}"
+            elif "step_tls" in body_lower or "issuer acme" in body_lower or "acme_ca" in body_lower:
+                tls_mode = "step-ca"
+                url = f"https://{host}"
+            elif "tls internal" in body_lower:
+                tls_mode = "internal"
+                url = f"https://{host}"
+            else:
+                tls_mode = "https"
+                url = f"https://{host}"
+
+            routes.append(
+                {
+                    "host": host,
+                    "url": url,
+                    "upstream": upstream,
+                    "targetHost": target_host,
+                    "targetPort": target_port or None,
+                    "targetKind": target_kind,
+                    "tlsMode": tls_mode,
+                }
+            )
+
+    routes.sort(key=lambda r: r["host"])
+    return routes
+
+
 class UpdaterHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -311,6 +423,30 @@ class UpdaterHandler(BaseHTTPRequestHandler):
                 )
             except Exception as exc:
                 self.send_json(500, {"available": False, "error": str(exc)})
+            return
+
+        if path == "/caddy":
+            if not CADDYFILE_PATH.is_file():
+                self.send_json(
+                    200, {"available": False, "path": str(CADDYFILE_PATH), "routes": []}
+                )
+                return
+            try:
+                text = CADDYFILE_PATH.read_text(encoding="utf-8")
+                routes = parse_caddyfile(text)
+                mtime = CADDYFILE_PATH.stat().st_mtime
+                updated_at = datetime.fromtimestamp(mtime, timezone.utc).isoformat()
+                self.send_json(
+                    200,
+                    {
+                        "available": True,
+                        "path": str(CADDYFILE_PATH),
+                        "updatedAt": updated_at,
+                        "routes": routes,
+                    },
+                )
+            except Exception as exc:
+                self.send_json(500, {"available": False, "error": str(exc), "routes": []})
             return
 
         if path.startswith("/jobs/"):

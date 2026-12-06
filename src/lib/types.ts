@@ -209,6 +209,7 @@ export interface ProxmoxGuest {
   memUsedBytes: number;
   memTotalBytes: number;
   uptimeSec: number;
+  ip?: string | null;
 }
 
 export interface ProxmoxSummary {
@@ -249,6 +250,10 @@ export interface DockerContainerItem {
   status: string;
   health: "healthy" | "unhealthy" | "starting" | "none";
   created: number;
+  composeProject?: string | null;
+  composeService?: string | null;
+  networks?: string[];
+  ports?: string[];
 }
 
 export interface DockerSummary {
@@ -257,6 +262,23 @@ export interface DockerSummary {
   stopped: number;
   unhealthy: number;
   containers: DockerContainerItem[];
+}
+
+export interface CaddyRouteItem {
+  host: string;
+  url: string;
+  upstream: string;
+  targetHost: string;
+  targetPort: string | null;
+  targetKind: "docker" | "lan";
+  tlsMode: "step-ca" | "https" | "internal" | "http";
+}
+
+export interface CaddyTopologySummary {
+  available: boolean;
+  path?: string | null;
+  updatedAt?: string | null;
+  routes: CaddyRouteItem[];
 }
 
 export interface ModuleResult<T> {
@@ -372,6 +394,7 @@ export interface DashboardPayload {
     docker: ModuleResult<DockerSummary>;
     updater: ModuleResult<UpdaterSummary>;
     semaphore: ModuleResult<SemaphoreSummary>;
+    caddy: CaddyTopologySummary | null;
   };
   services: ServiceLinkWithStatus[];
 }
