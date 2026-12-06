@@ -9,6 +9,7 @@ import {
   collectSemaphore,
   collectTravel,
   collectUpdater,
+  fetchMerchantLiveStats,
 } from "@/lib/collectors";
 import { getResolvedConfig } from "@/lib/settings";
 import type { ResolvedDashConfig } from "@/lib/types";
@@ -24,7 +25,8 @@ type TestTarget =
   | "docker"
   | "updater"
   | "semaphore"
-  | "merchant";
+  | "merchant"
+  | "merchant_summary";
 
 interface TestRequestBody {
   target?: TestTarget;
@@ -297,6 +299,46 @@ export async function POST(req: NextRequest) {
           ok,
           latencyMs: res.latencyMs,
           message: parts.join(" · "),
+        });
+      }
+      case "merchant_summary": {
+        const url = merged.merchantSummaryUrl.trim();
+        if (!url) {
+          return NextResponse.json({
+            ok: false,
+            message: "Enter a Summary Endpoint URL first.",
+          });
+        }
+        const liveRes = await fetchMerchantLiveStats(
+          url,
+          merged.merchantSummaryToken
+        );
+        if (liveRes.data) {
+          const inv = liveRes.data.inventory;
+          const ord = liveRes.data.orders;
+          const chCount = liveRes.data.channels.length;
+          const details: string[] = [];
+          const active = inv?.activeCount ?? inv?.totalItems;
+          if (active !== null && active !== undefined) {
+            details.push(`${active} items`);
+          }
+          if (ord?.pendingFulfillment !== null && ord?.pendingFulfillment !== undefined) {
+            details.push(`${ord.pendingFulfillment} open orders`);
+          }
+          if (chCount > 0) {
+            details.push(
+              `${chCount} channel${chCount === 1 ? "" : "s"} (${liveRes.data.channels.map((c) => c.name).join(", ")})`
+            );
+          }
+          return NextResponse.json({
+            ok: true,
+            latencyMs: liveRes.latencyMs,
+            message: `Connected (${liveRes.latencyMs ?? 0}ms)${details.length ? ` · ${details.join(" · ")}` : " · Valid JSON summary received"}`,
+          });
+        }
+        return NextResponse.json({
+          ok: false,
+          message: liveRes.error || "Unable to fetch Summary API.",
         });
       }
       default:

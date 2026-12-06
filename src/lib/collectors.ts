@@ -1249,12 +1249,16 @@ function normalizeAlertSeverity(raw: unknown): MerchantLiveAlert["severity"] {
   return "info";
 }
 
-async function fetchMerchantLiveStats(
+export async function fetchMerchantLiveStats(
   url: string,
   token: string | null
-): Promise<{ data: MerchantLiveStats | null; error: string | null }> {
+): Promise<{
+  data: MerchantLiveStats | null;
+  error: string | null;
+  latencyMs: number | null;
+}> {
   const cleanUrl = url.trim();
-  if (!cleanUrl) return { data: null, error: null };
+  if (!cleanUrl) return { data: null, error: null, latencyMs: null };
 
   const headers: Record<string, string> = {
     Accept: "application/json",
@@ -1266,13 +1270,13 @@ async function fetchMerchantLiveStats(
   }
 
   try {
-    const { data: raw } = await requestJson<Record<string, unknown>>(cleanUrl, {
+    const { data: raw, latencyMs } = await requestJson<Record<string, unknown>>(cleanUrl, {
       headers,
-      timeoutMs: 5000,
+      timeoutMs: 9000,
     });
 
     if (!raw || typeof raw !== "object") {
-      return { data: null, error: "Invalid JSON from summary endpoint." };
+      return { data: null, error: "Invalid JSON from summary endpoint.", latencyMs };
     }
 
     const invRaw =
@@ -1372,9 +1376,9 @@ async function fetchMerchantLiveStats(
       alerts,
     };
 
-    return { data: liveStats, error: null };
+    return { data: liveStats, error: null, latencyMs };
   } catch (err) {
-    return { data: null, error: errMsg(err) };
+    return { data: null, error: errMsg(err), latencyMs: null };
   }
 }
 
@@ -1419,7 +1423,7 @@ export async function collectMerchant(
           config.merchantSummaryUrl,
           config.merchantSummaryToken
         )
-      : Promise.resolve({ data: null, error: null }),
+      : Promise.resolve({ data: null, error: null, latencyMs: null }),
   ]);
 
   return {

@@ -15,6 +15,7 @@ export function requestText(
     body?: string;
     timeoutMs?: number;
     allowInsecureTls?: boolean;
+    maxRedirects?: number;
   } = {}
 ): Promise<HttpResponseData> {
   const {
@@ -23,6 +24,7 @@ export function requestText(
     body,
     timeoutMs = 4500,
     allowInsecureTls = false,
+    maxRedirects = 4,
   } = options;
 
   return new Promise((resolve, reject) => {
@@ -57,13 +59,44 @@ export function requestText(
         ...(isHttps ? { rejectUnauthorized: !allowInsecureTls } : {}),
       },
       (res) => {
+        const status = res.statusCode ?? 0;
+        const location = res.headers.location;
+        if (
+          (method === "GET" || method === "HEAD") &&
+          location &&
+          maxRedirects > 0 &&
+          (status === 301 || status === 302 || status === 303 || status === 307 || status === 308)
+        ) {
+          res.resume();
+          let nextUrl: string;
+          try {
+            nextUrl = new URL(location, parsed).toString();
+          } catch {
+            reject(new Error(`Invalid redirect location: ${location}`));
+            return;
+          }
+          const elapsed = Date.now() - started;
+          const remaining = Math.max(1000, timeoutMs - elapsed);
+          requestText(nextUrl, {
+            method,
+            headers,
+            timeoutMs: remaining,
+            allowInsecureTls,
+            maxRedirects: maxRedirects - 1,
+          }).then(
+            (r) => resolve({ ...r, latencyMs: Date.now() - started }),
+            reject
+          );
+          return;
+        }
+
         const chunks: Buffer[] = [];
         res.on("data", (chunk: Buffer) => {
           chunks.push(chunk);
         });
         res.on("end", () => {
           resolve({
-            status: res.statusCode ?? 0,
+            status,
             body: Buffer.concat(chunks).toString("utf8"),
             latencyMs: Date.now() - started,
           });

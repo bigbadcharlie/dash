@@ -28,7 +28,8 @@ type TestTarget =
   | "docker"
   | "updater"
   | "semaphore"
-  | "merchant";
+  | "merchant"
+  | "merchant_summary";
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -662,7 +663,7 @@ export function SettingsDrawer({
                   <h3 className="config-group-title">
                     Live Store Metrics (Read-Only Summary API)
                   </h3>
-                  {renderTestButton("merchant")}
+                  {renderTestButton("merchant_summary")}
                 </div>
                 <div className="field">
                   <label htmlFor="cfg-merch-summary-url">
@@ -715,6 +716,7 @@ export function SettingsDrawer({
                     Called strictly server-side from HomeHub with <code>Authorization: Bearer &lt;token&gt;</code>. Pulls aggregate inventory counts, open orders, and Square/eBay/Poshmark sync health (zero customer PII).
                   </span>
                 </div>
+                {renderTestBanner("merchant_summary")}
               </div>
 
               <div className="config-group">
