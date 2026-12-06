@@ -3,34 +3,44 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRight,
   ArrowUpRight,
+  Cloud,
   Container,
   Cpu,
   DownloadCloud,
+  Flame,
+  GitBranch,
   Globe,
   Layers,
   Lock,
   Network,
   Radio,
   Router,
+  Search,
   Server,
   Shield,
   ShieldAlert,
   ShieldCheck,
+  ShoppingBag,
+  Store,
+  Webhook,
   X,
 } from "lucide-react";
 import type {
   CaddyRouteItem,
   DashboardPayload,
   DockerContainerItem,
+  MerchantChannelStatus,
   ProxmoxGuest,
   TrivyImageReport,
   UpdaterStack,
 } from "@/lib/types";
+import type { SettingsTab } from "./SettingsDrawer";
 
-type TopoFilter = "all" | "https" | "docker" | "issues";
+type TopoFilter = "all" | "https" | "apis" | "docker" | "issues";
 type DockerGroupMode = "network" | "stack";
-type EdgeKind = "dns" | "https" | "lan_proxy" | "host" | "tls";
+type EdgeKind = "dns" | "https" | "lan_proxy" | "host" | "tls" | "api" | "cloud_sync";
 
 interface TopoEdge {
   id: string;
@@ -38,6 +48,19 @@ interface TopoEdge {
   to: string;
   kind: EdgeKind;
   label?: string;
+}
+
+interface ApiFlowLink {
+  id: string;
+  from: string;
+  fromLabel: string;
+  to: string;
+  toLabel: string;
+  endpoint: string;
+  auth: string;
+  status: "ok" | "warn" | "error" | "muted";
+  latencyMs: number | null;
+  kind: "api" | "cloud_sync";
 }
 
 interface ComputedPath {
@@ -55,7 +78,7 @@ interface ComputedPath {
 interface TopologyViewProps {
   data: DashboardPayload;
   onSelectRebuild: (stack: UpdaterStack) => void;
-  onOpenSettings: (tab: "apps" | "infra" | "services" | "prefs") => void;
+  onOpenSettings: (tab: SettingsTab) => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -107,10 +130,34 @@ function matchContainerToRoute(
   if (cName.startsWith(`${target}-`) || cName.startsWith(`${target}_`)) {
     return true;
   }
-  if (cProject && cProject === target && !cName.includes("proxy") && !cName.includes("db")) {
+  if (
+    cProject &&
+    cProject === target &&
+    !cName.includes("proxy") &&
+    !cName.includes("db")
+  ) {
     return true;
   }
   return false;
+}
+
+function matchContainerByServiceName(
+  containers: DockerContainerItem[],
+  service: string
+): DockerContainerItem | null {
+  const target = service.toLowerCase();
+  return (
+    containers.find((c) => c.name.toLowerCase() === target) ||
+    containers.find((c) => (c.composeService || "").toLowerCase() === target) ||
+    containers.find(
+      (c) =>
+        (c.composeProject || "").toLowerCase() === target &&
+        !c.name.toLowerCase().includes("proxy") &&
+        !c.name.toLowerCase().includes("db")
+    ) ||
+    containers.find((c) => c.name.toLowerCase().includes(target)) ||
+    null
+  );
 }
 
 function matchTrivyImage(
@@ -119,7 +166,9 @@ function matchTrivyImage(
 ): TrivyImageReport | null {
   if (!image || trivyImages.length === 0) return null;
   const norm = (s: string) => s.toLowerCase().replace(/:latest$/, "");
-  const exact = trivyImages.find((t) => t.image.toLowerCase() === image.toLowerCase());
+  const exact = trivyImages.find(
+    (t) => t.image.toLowerCase() === image.toLowerCase()
+  );
   if (exact) return exact;
   return trivyImages.find((t) => norm(t.image) === norm(image)) || null;
 }
@@ -145,6 +194,14 @@ function findUpdaterStack(
   return null;
 }
 
+function moduleStateToStatus(
+  state: "ok" | "unconfigured" | "error"
+): "ok" | "warn" | "error" | "muted" {
+  if (state === "ok") return "ok";
+  if (state === "error") return "error";
+  return "muted";
+}
+
 export function TopologyView({
   data,
   onSelectRebuild,
@@ -153,6 +210,8 @@ export function TopologyView({
   const [filter, setFilter] = useState<TopoFilter>("all");
   const [groupMode, setGroupMode] = useState<DockerGroupMode>("network");
   const [showCves, setShowCves] = useState<boolean>(true);
+  const [showApis, setShowApis] = useState<boolean>(false);
+  const [searchQuery, setSearchQuery] = useState<string>("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [paths, setPaths] = useState<ComputedPath[]>([]);
@@ -185,9 +244,14 @@ export function TopologyView({
       : null;
   const updaterStacks = data.infra.updater.data?.stacks || [];
   const caddyLive = data.infra.caddy?.available ? data.infra.caddy : null;
+  const merchant =
+    data.settings.merchantEnabled && data.merchant?.state === "ok"
+      ? data.merchant.data
+      : null;
 
   const pveHostIp = extractHostFromUrl(data.settings.proxmoxUrl);
   const adguardHostIp = extractHostFromUrl(data.settings.adguardUrl);
+  const apisVisible = showApis || filter === "apis";
 
   // Effective Caddy routes: live parsed Caddyfile if available, else inferred from settings & services
   const effectiveRoutes: CaddyRouteItem[] = (() => {
@@ -348,8 +412,296 @@ export function TopologyView({
     }
   }
 
+  // Identify key integration containers dynamically for live API flow mapping
+  const dashContainer = matchContainerByServiceName(allContainers, "dash");
+  const budgetContainer = matchContainerByServiceName(allContainers, "budget");
+  const garageContainer = matchContainerByServiceName(allContainers, "garage");
+  const travelContainer = matchContainerByServiceName(allContainers, "travel");
+  const semaphoreContainer = matchContainerByServiceName(
+    allContainers,
+    "semaphore"
+  );
+  const dockerProxyContainer = matchContainerByServiceName(
+    allContainers,
+    "docker-socket-proxy"
+  );
+
+  const dashNodeId = dashContainer
+    ? `container-${dashContainer.id}`
+    : dockerHostGuest
+      ? `guest-${dockerHostGuest.vmid}`
+      : null;
+
+  // Build Cloud & Production channels list (from live Summary API or default Square/eBay/Poshmark channels)
+  const merchantChannels: Array<{
+    id: string;
+    key: string;
+    name: string;
+    status: MerchantChannelStatus["status"] | "configured";
+    listedCount: number | null;
+    errorCount: number | null;
+    pendingCount: number | null;
+    lastSyncAt: string | null;
+    detail: string | null;
+    href: string;
+  }> = (() => {
+    if (!merchant) return [];
+    const defaultUrls: Record<string, string> = {
+      square: data.settings.merchantSquareDashboardUrl,
+      ebay: data.settings.merchantEbaySellerUrl,
+      poshmark: data.settings.merchantPoshmarkUrl,
+    };
+    if (merchant.liveStats && merchant.liveStats.channels.length > 0) {
+      return merchant.liveStats.channels.map((ch) => ({
+        id: `cloud-channel-${ch.key}`,
+        key: ch.key,
+        name: ch.name,
+        status: ch.status,
+        listedCount: ch.listedCount,
+        errorCount: ch.errorCount,
+        pendingCount: ch.pendingCount,
+        lastSyncAt: ch.lastSyncAt,
+        detail: ch.detail,
+        href: defaultUrls[ch.key] || merchant.appProbe?.url || merchant.storeProbe?.url || "",
+      }));
+    }
+    return [
+      {
+        id: "cloud-channel-square",
+        key: "square",
+        name: "Square",
+        status: "configured",
+        listedCount: null,
+        errorCount: null,
+        pendingCount: null,
+        lastSyncAt: null,
+        detail: "POS & catalog sync target",
+        href: data.settings.merchantSquareDashboardUrl,
+      },
+      {
+        id: "cloud-channel-ebay",
+        key: "ebay",
+        name: "eBay",
+        status: "configured",
+        listedCount: null,
+        errorCount: null,
+        pendingCount: null,
+        lastSyncAt: null,
+        detail: "Seller Hub sync target",
+        href: data.settings.merchantEbaySellerUrl,
+      },
+      {
+        id: "cloud-channel-poshmark",
+        key: "poshmark",
+        name: "Poshmark",
+        status: "configured",
+        listedCount: null,
+        errorCount: null,
+        pendingCount: null,
+        lastSyncAt: null,
+        detail: "Closet cross-list target",
+        href: data.settings.merchantPoshmarkUrl,
+      },
+    ];
+  })();
+
+  // Build live API Flow mappings dynamically from active collectors
+  const apiLinks: ApiFlowLink[] = [];
+  if (dashNodeId) {
+    const dashLabel = dashContainer?.name || "HomeHub (dash)";
+    if (budgetContainer) {
+      apiLinks.push({
+        id: "api-dash-budget",
+        from: dashNodeId,
+        fromLabel: dashLabel,
+        to: `container-${budgetContainer.id}`,
+        toLabel: budgetContainer.name,
+        endpoint: "GET /api/summary",
+        auth: data.settings.budgetTokenConfigured ? "Bearer" : "Internal",
+        status: moduleStateToStatus(data.apps.budget.state),
+        latencyMs: data.apps.budget.latencyMs,
+        kind: "api",
+      });
+    }
+    if (garageContainer) {
+      apiLinks.push({
+        id: "api-dash-garage",
+        from: dashNodeId,
+        fromLabel: dashLabel,
+        to: `container-${garageContainer.id}`,
+        toLabel: garageContainer.name,
+        endpoint: "GET /api/summary",
+        auth: "Internal",
+        status: moduleStateToStatus(data.apps.garage.state),
+        latencyMs: data.apps.garage.latencyMs,
+        kind: "api",
+      });
+    }
+    if (travelContainer) {
+      apiLinks.push({
+        id: "api-dash-travel",
+        from: dashNodeId,
+        fromLabel: dashLabel,
+        to: `container-${travelContainer.id}`,
+        toLabel: travelContainer.name,
+        endpoint: "GET /api/summary",
+        auth: "Internal",
+        status: moduleStateToStatus(data.apps.travel.state),
+        latencyMs: data.apps.travel.latencyMs,
+        kind: "api",
+      });
+    }
+    if (dockerProxyContainer) {
+      apiLinks.push({
+        id: "api-dash-dockerproxy",
+        from: dashNodeId,
+        fromLabel: dashLabel,
+        to: `container-${dockerProxyContainer.id}`,
+        toLabel: dockerProxyContainer.name,
+        endpoint: "GET /containers/json",
+        auth: "RO Socket",
+        status: moduleStateToStatus(data.infra.docker.state),
+        latencyMs: data.infra.docker.latencyMs,
+        kind: "api",
+      });
+    }
+    if (semaphoreContainer && data.settings.semaphoreEnabled) {
+      apiLinks.push({
+        id: "api-dash-semaphore",
+        from: dashNodeId,
+        fromLabel: dashLabel,
+        to: `container-${semaphoreContainer.id}`,
+        toLabel: semaphoreContainer.name,
+        endpoint: "GET/POST /api/project/*",
+        auth: data.settings.semaphoreTokenConfigured ? "Bearer" : "Unconfigured",
+        status: moduleStateToStatus(data.infra.semaphore.state),
+        latencyMs: data.infra.semaphore.latencyMs,
+        kind: "api",
+      });
+    }
+    if (dockerHostGuest && data.settings.updaterEnabled) {
+      apiLinks.push({
+        id: "api-dash-updater",
+        from: dashNodeId,
+        fromLabel: dashLabel,
+        to: `guest-${dockerHostGuest.vmid}`,
+        toLabel: `${dockerHostGuest.name} (updater :9410)`,
+        endpoint: "GET /stacks, /trivy, /caddy",
+        auth: data.settings.updaterTokenConfigured ? "Bearer" : "Unconfigured",
+        status: moduleStateToStatus(data.infra.updater.state),
+        latencyMs: data.infra.updater.latencyMs,
+        kind: "api",
+      });
+    }
+    if (pve) {
+      apiLinks.push({
+        id: "api-dash-pve",
+        from: dashNodeId,
+        fromLabel: dashLabel,
+        to: "pve-host",
+        toLabel: `Proxmox VE (${pve.node})`,
+        endpoint: "GET :8006/api2/json",
+        auth: "PVEAuditor",
+        status: moduleStateToStatus(data.infra.proxmox.state),
+        latencyMs: data.infra.proxmox.latencyMs,
+        kind: "api",
+      });
+    }
+    if (ag) {
+      apiLinks.push({
+        id: "api-dash-adguard",
+        from: dashNodeId,
+        fromLabel: dashLabel,
+        to: "adguard",
+        toLabel: "AdGuard Home",
+        endpoint: "GET /control/status & stats",
+        auth: "Basic Auth",
+        status: moduleStateToStatus(data.infra.adguard.state),
+        latencyMs: data.infra.adguard.latencyMs,
+        kind: "api",
+      });
+    }
+    if (merchant) {
+      const hasSummary = Boolean(data.settings.merchantSummaryUrl.trim());
+      apiLinks.push({
+        id: "api-dash-merchant",
+        from: dashNodeId,
+        fromLabel: dashLabel,
+        to: "cloud-merchant",
+        toLabel: merchant.name,
+        endpoint: hasSummary ? "GET /api/summary" : "HTTPS Uptime Probe",
+        auth: hasSummary
+          ? data.settings.merchantSummaryTokenConfigured
+            ? "Bearer"
+            : "Public"
+          : "TLS Probe",
+        status: merchant.liveStatsError
+          ? "error"
+          : merchant.storeProbe?.reachability === "offline"
+            ? "error"
+            : merchant.liveStats || merchant.storeProbe?.reachability === "online"
+              ? "ok"
+              : "muted",
+        latencyMs: data.merchant.latencyMs,
+        kind: "api",
+      });
+    }
+  }
+
+  if (merchant) {
+    for (const ch of merchantChannels) {
+      apiLinks.push({
+        id: `sync-merchant-${ch.key}`,
+        from: "cloud-merchant",
+        fromLabel: merchant.name,
+        to: ch.id,
+        toLabel: ch.name,
+        endpoint: "Catalog & Order Sync",
+        auth: "OAuth / API",
+        status:
+          ch.status === "ok"
+            ? "ok"
+            : ch.status === "error" || ch.status === "disconnected"
+              ? "error"
+              : ch.status === "warn" || ch.status === "syncing"
+                ? "warn"
+                : "muted",
+        latencyMs: null,
+        kind: "cloud_sync",
+      });
+    }
+    if (merchant.deploy && dashNodeId) {
+      apiLinks.push({
+        id: "api-dash-github",
+        from: dashNodeId,
+        fromLabel: dashContainer?.name || "HomeHub (dash)",
+        to: "cloud-github",
+        toLabel: `GitHub (${merchant.deploy.repo})`,
+        endpoint: "GET /actions/runs",
+        auth: data.settings.merchantGithubTokenConfigured ? "PAT" : "Public",
+        status:
+          merchant.deploy.status === "success"
+            ? "ok"
+            : merchant.deploy.status === "failure"
+              ? "error"
+              : merchant.deploy.status === "running"
+                ? "warn"
+                : "muted",
+        latencyMs: null,
+        kind: "api",
+      });
+    }
+  }
+
+  const apiNodeIds = new Set<string>();
+  for (const link of apiLinks) {
+    apiNodeIds.add(link.from);
+    apiNodeIds.add(link.to);
+  }
+
   // Filter containers according to toolbar filter
   const visibleContainers = allContainers.filter((c) => {
+    const nodeId = `container-${c.id}`;
     const hasRoute = (routesByContainerId.get(c.id)?.length || 0) > 0;
     const isCaddyContainer =
       c.name.toLowerCase() === "caddy" ||
@@ -367,6 +719,7 @@ export function TopologyView({
     if (isCaddyContainer && filter !== "docker") return false;
 
     if (filter === "https") return hasRoute || isStepCa;
+    if (filter === "apis") return apiNodeIds.has(nodeId);
     if (filter === "issues") return hasIssue;
     return true;
   });
@@ -426,9 +779,11 @@ export function TopologyView({
       }));
   })();
 
-  // Filter Proxmox guests when "issues" filter is active
+  // Filter Proxmox guests according to active filter
   const visibleGuests = guests.filter((g) => {
+    const nodeId = `guest-${g.vmid}`;
     if (filter === "issues") return g.status !== "running";
+    if (filter === "apis") return apiNodeIds.has(nodeId);
     if (filter === "https") {
       return (
         (routesByGuestId.get(g.vmid)?.length || 0) > 0 ||
@@ -437,6 +792,18 @@ export function TopologyView({
     }
     return true;
   });
+
+  const showCloudBand =
+    Boolean(merchant) &&
+    filter !== "docker" &&
+    (filter !== "issues" ||
+      merchant?.storeProbe?.reachability === "offline" ||
+      merchant?.appProbe?.reachability === "offline" ||
+      Boolean(merchant?.liveStatsError) ||
+      merchant?.deploy?.status === "failure" ||
+      merchantChannels.some(
+        (ch) => ch.status === "error" || ch.status === "disconnected" || ch.status === "warn"
+      ));
 
   // Detect step-ca container for live ACME TLS edge
   const stepCaContainer = visibleContainers.find(
@@ -447,13 +814,13 @@ export function TopologyView({
 
   // Build live edges between visible node IDs
   const edges: TopoEdge[] = [];
-  if (filter !== "docker") {
+  if (filter !== "docker" && filter !== "apis") {
     edges.push({ id: "lan-ag", from: "lan", to: "adguard", kind: "dns" });
     edges.push({ id: "lan-caddy", from: "lan", to: "caddy", kind: "https" });
     edges.push({ id: "ag-caddy", from: "adguard", to: "caddy", kind: "dns" });
   }
 
-  if (pve && pveHostRoutes.length > 0 && filter !== "docker") {
+  if (pve && pveHostRoutes.length > 0 && filter !== "docker" && filter !== "apis") {
     edges.push({
       id: "caddy-pve",
       from: "caddy",
@@ -464,7 +831,7 @@ export function TopologyView({
 
   for (const g of visibleGuests) {
     const gRoutes = routesByGuestId.get(g.vmid) || [];
-    if (gRoutes.length > 0 && filter !== "docker") {
+    if (gRoutes.length > 0 && filter !== "docker" && filter !== "apis") {
       edges.push({
         id: `caddy-guest-${g.vmid}`,
         from: "caddy",
@@ -481,7 +848,7 @@ export function TopologyView({
       : null;
 
   for (const grp of containerGroups) {
-    if (dockerSourceId) {
+    if (dockerSourceId && filter !== "apis") {
       edges.push({
         id: `host-grp-${grp.key}`,
         from: dockerSourceId,
@@ -491,7 +858,7 @@ export function TopologyView({
     }
     for (const c of grp.containers) {
       const cRoutes = routesByContainerId.get(c.id) || [];
-      if (cRoutes.length > 0 && filter !== "docker") {
+      if (cRoutes.length > 0 && filter !== "docker" && filter !== "apis") {
         edges.push({
           id: `caddy-c-${c.id}`,
           from: "caddy",
@@ -502,13 +869,34 @@ export function TopologyView({
     }
   }
 
-  if (stepCaContainer && filter !== "docker") {
+  if (stepCaContainer && filter !== "docker" && filter !== "apis") {
     edges.push({
-      id: `tls-stepca-caddy`,
+      id: "tls-stepca-caddy",
       from: `container-${stepCaContainer.id}`,
       to: "caddy",
       kind: "tls",
     });
+  }
+
+  // Always show Cloud sync edges when Cloud band is visible; show Homelab API edges when apisVisible
+  for (const link of apiLinks) {
+    if (link.kind === "cloud_sync") {
+      if (showCloudBand) {
+        edges.push({
+          id: link.id,
+          from: link.from,
+          to: link.to,
+          kind: "cloud_sync",
+        });
+      }
+    } else if (apisVisible) {
+      edges.push({
+        id: link.id,
+        from: link.from,
+        to: link.to,
+        kind: "api",
+      });
+    }
   }
 
   // Recompute SVG Bézier paths whenever layout or visible nodes change
@@ -544,8 +932,11 @@ export function TopologyView({
         let y2: number;
         let d: string;
 
-        if (Math.abs(fromCenterX - toCenterX) < 80) {
-          // Same column: connect bottom of upper card to top of lower card
+        const verticallyStacked =
+          r2.top > r1.bottom + 24 || r1.top > r2.bottom + 24;
+
+        if (Math.abs(fromCenterX - toCenterX) < 80 || (edge.kind === "api" && verticallyStacked && Math.abs(fromCenterX - toCenterX) < 260)) {
+          // Vertical S-curve (same column or top-band to bottom Cloud band)
           const upper = fromCenterY <= toCenterY ? r1 : r2;
           const lower = fromCenterY <= toCenterY ? r2 : r1;
           x1 = upper.left - canvasRect.left + upper.width / 2;
@@ -560,16 +951,16 @@ export function TopologyView({
           y1 = fromCenterY;
           x2 = r2.left - canvasRect.left;
           y2 = toCenterY;
-          const dx = Math.max(36, Math.min(130, (x2 - x1) * 0.48));
+          const dx = Math.max(34, Math.min(130, (x2 - x1) * 0.48));
           d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
         } else {
-          // Right-to-left (e.g., step-ca ACME TLS back to Caddy)
+          // Right-to-left (e.g., step-ca TLS or dash -> Proxmox/AdGuard API)
           x1 = r1.left - canvasRect.left;
           y1 = fromCenterY;
           x2 = r2.right - canvasRect.left;
           y2 = toCenterY;
           const dx = Math.max(40, Math.min(140, (x1 - x2) * 0.45));
-          const lift = -26;
+          const lift = edge.kind === "api" ? 28 : -26;
           d = `M ${x1} ${y1} C ${x1 - dx} ${y1 + lift}, ${x2 + dx} ${y2 + lift}, ${x2} ${y2}`;
         }
 
@@ -609,9 +1000,48 @@ export function TopologyView({
       window.removeEventListener("resize", scheduleMeasure);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [edgeSignature, filter, groupMode, showCves]);
+  }, [edgeSignature, filter, groupMode, showCves, showApis, showCloudBand]);
 
-  // Active highlight tracking
+  // Search spotlight matching across all node IDs
+  const trimmedSearch = searchQuery.trim().toLowerCase();
+  const searchMatchedIds = new Set<string>();
+  if (trimmedSearch) {
+    if ("home lan 192.168.86.0/24".includes(trimmedSearch)) searchMatchedIds.add("lan");
+    if (`adguard home dns ${adguardHostIp}`.toLowerCase().includes(trimmedSearch)) searchMatchedIds.add("adguard");
+    if (
+      "caddy proxy reverse https step-ca".includes(trimmedSearch) ||
+      effectiveRoutes.some((r) => r.host.toLowerCase().includes(trimmedSearch))
+    ) {
+      searchMatchedIds.add("caddy");
+    }
+    if (`proxmox pve ${pve?.node || ""} ${pveHostIp}`.toLowerCase().includes(trimmedSearch)) {
+      searchMatchedIds.add("pve-host");
+    }
+    for (const g of visibleGuests) {
+      const gRoutes = routesByGuestId.get(g.vmid) || [];
+      const hay = `${g.name} ${g.type} ${g.vmid} ${g.resolvedIp || ""} ${gRoutes.map((r) => r.host).join(" ")}`.toLowerCase();
+      if (hay.includes(trimmedSearch)) searchMatchedIds.add(`guest-${g.vmid}`);
+    }
+    for (const c of visibleContainers) {
+      const cRoutes = routesByContainerId.get(c.id) || [];
+      const hay = `${c.name} ${c.image} ${c.composeProject || ""} ${(c.networks || []).join(" ")} ${cRoutes.map((r) => r.host).join(" ")}`.toLowerCase();
+      if (hay.includes(trimmedSearch)) searchMatchedIds.add(`container-${c.id}`);
+    }
+    if (merchant) {
+      const mHay = `${merchant.name} firebase ${merchant.firebaseProjectId || ""} ${merchant.storeProbe?.url || ""}`.toLowerCase();
+      if (mHay.includes(trimmedSearch)) searchMatchedIds.add("cloud-merchant");
+      for (const ch of merchantChannels) {
+        if (`${ch.name} ${ch.key} ${ch.detail || ""}`.toLowerCase().includes(trimmedSearch)) {
+          searchMatchedIds.add(ch.id);
+        }
+      }
+      if (merchant.deploy && `github ${merchant.deploy.repo}`.toLowerCase().includes(trimmedSearch)) {
+        searchMatchedIds.add("cloud-github");
+      }
+    }
+  }
+
+  // Active highlight tracking (hover / selection / search spotlight)
   const activeId = hoveredId || selectedId;
   const connectedNodeIds = new Set<string>();
   const activeEdgeIds = new Set<string>();
@@ -625,17 +1055,82 @@ export function TopologyView({
         connectedNodeIds.add(e.to);
       }
     }
+  } else if (trimmedSearch) {
+    for (const id of searchMatchedIds) {
+      connectedNodeIds.add(id);
+    }
+    for (const e of edges) {
+      if (searchMatchedIds.has(e.from) || searchMatchedIds.has(e.to)) {
+        activeEdgeIds.add(e.id);
+        connectedNodeIds.add(e.from);
+        connectedNodeIds.add(e.to);
+      }
+    }
   }
 
+  const hasSpotlight = Boolean(activeId) || Boolean(trimmedSearch);
+
   function nodeToneClass(id: string): string {
-    if (!activeId) return "";
+    if (!hasSpotlight) return "";
     if (id === selectedId) return "selected";
+    if (trimmedSearch && searchMatchedIds.has(id)) return "selected";
     if (connectedNodeIds.has(id)) return "connected";
     return "dimmed";
   }
 
   function handleSelect(id: string) {
     setSelectedId((prev) => (prev === id ? null : id));
+  }
+
+  // Helper to render live Inbound / Outbound API flows for any inspected node
+  function renderApiConnectionsFor(nodeId: string) {
+    const related = apiLinks.filter((l) => l.from === nodeId || l.to === nodeId);
+    if (related.length === 0) return null;
+    return (
+      <>
+        <div className="ops-subhead">
+          <span>API &amp; Sync Connections ({related.length})</span>
+        </div>
+        <div className="topo-inspector-list">
+          {related.map((link) => {
+            const isOutbound = link.from === nodeId;
+            const peerId = isOutbound ? link.to : link.from;
+            const peerLabel = isOutbound ? link.toLabel : link.fromLabel;
+            const dot =
+              link.status === "ok"
+                ? "ok"
+                : link.status === "error"
+                  ? "danger"
+                  : link.status === "warn"
+                    ? "warn"
+                    : "muted";
+            return (
+              <button
+                key={link.id}
+                type="button"
+                className="ops-row ops-row-btn"
+                onClick={() => setSelectedId(peerId)}
+                title={`Inspect ${peerLabel}`}
+              >
+                <div className="mini-row-left">
+                  <span className={`status-dot ${dot}`} />
+                  <div style={{ minWidth: 0 }}>
+                    <div className="mini-row-title">
+                      {isOutbound ? "→" : "←"} {peerLabel}
+                    </div>
+                    <div className="mini-row-sub mono">
+                      {link.endpoint}
+                      {link.latencyMs !== null ? ` · ${link.latencyMs}ms` : ""}
+                    </div>
+                  </div>
+                </div>
+                <span className="type-tag">{link.auth}</span>
+              </button>
+            );
+          })}
+        </div>
+      </>
+    );
   }
 
   // Stats for summary header & inspector
@@ -656,6 +1151,10 @@ export function TopologyView({
     selectedId && selectedId.startsWith("container-")
       ? allContainers.find((c) => `container-${c.id}` === selectedId) || null
       : null;
+  const selectedChannel =
+    selectedId && selectedId.startsWith("cloud-channel-")
+      ? merchantChannels.find((ch) => ch.id === selectedId) || null
+      : null;
 
   return (
     <div className="topo-wrap">
@@ -667,6 +1166,7 @@ export function TopologyView({
               [
                 { id: "all", label: "Full Map" },
                 { id: "https", label: "HTTPS Routes" },
+                { id: "apis", label: "API Flows" },
                 { id: "docker", label: "Docker Only" },
                 { id: "issues", label: "Issues" },
               ] as const
@@ -699,6 +1199,18 @@ export function TopologyView({
             </button>
           </div>
 
+          {filter !== "apis" && (
+            <button
+              type="button"
+              className={`btn btn-sm ${showApis ? "btn-active-pill" : ""}`}
+              onClick={() => setShowApis((v) => !v)}
+              title="Overlay live API integration lines on top of the infrastructure map"
+            >
+              <Webhook size={13} />
+              APIs ({apiLinks.length})
+            </button>
+          )}
+
           {trivy && (
             <button
               type="button"
@@ -710,6 +1222,28 @@ export function TopologyView({
               CVEs
             </button>
           )}
+
+          <div className="topo-search-box">
+            <Search size={13} style={{ color: "var(--ink-muted)", flexShrink: 0 }} />
+            <input
+              type="text"
+              className="topo-search-input"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Spotlight node..."
+              aria-label="Spotlight node in topology"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                className="topo-search-clear"
+                onClick={() => setSearchQuery("")}
+                aria-label="Clear topology search"
+              >
+                <X size={12} />
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="topo-sources mono">
@@ -753,7 +1287,7 @@ export function TopologyView({
           >
             {paths.map((p) => {
               const isActive = activeEdgeIds.has(p.id);
-              const isDimmed = Boolean(activeId) && !isActive;
+              const isDimmed = hasSpotlight && !isActive;
               return (
                 <g key={p.id}>
                   <path
@@ -789,32 +1323,32 @@ export function TopologyView({
                 <span className="mono">.home.arpa</span>
               </div>
 
-              {/* Home LAN Node */}
-              <button
-                ref={registerNode("lan")}
-                type="button"
-                className={`topo-node ${nodeToneClass("lan")}`}
-                onClick={() => handleSelect("lan")}
-                onMouseEnter={() => setHoveredId("lan")}
-                onMouseLeave={() => setHoveredId(null)}
-              >
-                <div className="topo-node-top">
-                  <div className="topo-node-icon">
-                    <Router size={15} />
+              {filter !== "apis" && (
+                <button
+                  ref={registerNode("lan")}
+                  type="button"
+                  className={`topo-node ${nodeToneClass("lan")}`}
+                  onClick={() => handleSelect("lan")}
+                  onMouseEnter={() => setHoveredId("lan")}
+                  onMouseLeave={() => setHoveredId(null)}
+                >
+                  <div className="topo-node-top">
+                    <div className="topo-node-icon">
+                      <Router size={15} />
+                    </div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="topo-node-title">Home LAN</div>
+                      <div className="topo-node-sub mono">192.168.86.0/24</div>
+                    </div>
+                    <span className="status-dot ok" />
                   </div>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div className="topo-node-title">Home LAN</div>
-                    <div className="topo-node-sub mono">192.168.86.0/24</div>
+                  <div className="topo-node-meta mono">
+                    <span>*.home.arpa</span>
+                    <span>{data.services.length} services</span>
                   </div>
-                  <span className="status-dot ok" />
-                </div>
-                <div className="topo-node-meta mono">
-                  <span>*.home.arpa</span>
-                  <span>{data.services.length} services</span>
-                </div>
-              </button>
+                </button>
+              )}
 
-              {/* AdGuard Home DNS Node */}
               <button
                 ref={registerNode("adguard")}
                 type="button"
@@ -835,11 +1369,7 @@ export function TopologyView({
                   </div>
                   <span
                     className={`status-dot ${
-                      ag
-                        ? ag.protectionEnabled
-                          ? "ok"
-                          : "warn"
-                        : "muted"
+                      ag ? (ag.protectionEnabled ? "ok" : "warn") : "muted"
                     }`}
                   />
                 </div>
@@ -855,42 +1385,43 @@ export function TopologyView({
                 </div>
               </button>
 
-              {/* Caddy Reverse Proxy Node */}
-              <button
-                ref={registerNode("caddy")}
-                type="button"
-                className={`topo-node topo-node-accent ${nodeToneClass("caddy")}`}
-                onClick={() => handleSelect("caddy")}
-                onMouseEnter={() => setHoveredId("caddy")}
-                onMouseLeave={() => setHoveredId(null)}
-              >
-                <div className="topo-node-top">
-                  <div className="topo-node-icon accent">
-                    <Lock size={15} />
-                  </div>
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div className="topo-node-title">Caddy Proxy</div>
-                    <div className="topo-node-sub mono">
-                      {stepCaRoutesCount > 0
-                        ? "HTTPS · step-ca ACME"
-                        : "Reverse Proxy · 80/443"}
+              {filter !== "apis" && (
+                <button
+                  ref={registerNode("caddy")}
+                  type="button"
+                  className={`topo-node topo-node-accent ${nodeToneClass("caddy")}`}
+                  onClick={() => handleSelect("caddy")}
+                  onMouseEnter={() => setHoveredId("caddy")}
+                  onMouseLeave={() => setHoveredId(null)}
+                >
+                  <div className="topo-node-top">
+                    <div className="topo-node-icon accent">
+                      <Lock size={15} />
                     </div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="topo-node-title">Caddy Proxy</div>
+                      <div className="topo-node-sub mono">
+                        {stepCaRoutesCount > 0
+                          ? "HTTPS · step-ca ACME"
+                          : "Reverse Proxy · 80/443"}
+                      </div>
+                    </div>
+                    <span className="pill pill-ok mono">
+                      {effectiveRoutes.length} routes
+                    </span>
                   </div>
-                  <span className="pill pill-ok mono">
-                    {effectiveRoutes.length} routes
-                  </span>
-                </div>
-                <div className="topo-node-meta mono">
-                  <span>
-                    {effectiveRoutes.filter((r) => r.targetKind === "docker").length}{" "}
-                    Docker
-                  </span>
-                  <span>
-                    {effectiveRoutes.filter((r) => r.targetKind === "lan").length}{" "}
-                    LAN bridges
-                  </span>
-                </div>
-              </button>
+                  <div className="topo-node-meta mono">
+                    <span>
+                      {effectiveRoutes.filter((r) => r.targetKind === "docker").length}{" "}
+                      Docker
+                    </span>
+                    <span>
+                      {effectiveRoutes.filter((r) => r.targetKind === "lan").length}{" "}
+                      LAN bridges
+                    </span>
+                  </div>
+                </button>
+              )}
             </div>
           )}
 
@@ -1027,8 +1558,7 @@ export function TopologyView({
           <div className="topo-col topo-col-docker">
             <div className="topo-col-head">
               <span>
-                Docker Engine{" "}
-                {dockerHostGuest ? `(${dockerHostGuest.name})` : ""}
+                Docker Engine {dockerHostGuest ? `(${dockerHostGuest.name})` : ""}
               </span>
               <span className="mono">
                 {visibleContainers.length} containers · {uniqueNetworks.size} nets
@@ -1065,6 +1595,7 @@ export function TopologyView({
                           const nodeId = `container-${c.id}`;
                           const cRoutes = routesByContainerId.get(c.id) || [];
                           const cve = trivyByContainerId.get(c.id);
+                          const isCollector = dashContainer?.id === c.id;
                           const dot =
                             c.health === "unhealthy"
                               ? "danger"
@@ -1076,7 +1607,7 @@ export function TopologyView({
                               key={nodeId}
                               ref={registerNode(nodeId)}
                               type="button"
-                              className={`topo-node topo-container-card ${nodeToneClass(nodeId)}`}
+                              className={`topo-node topo-container-card ${isCollector && apisVisible ? "topo-node-accent" : ""} ${nodeToneClass(nodeId)}`}
                               onClick={() => handleSelect(nodeId)}
                               onMouseEnter={() => setHoveredId(nodeId)}
                               onMouseLeave={() => setHoveredId(null)}
@@ -1086,8 +1617,9 @@ export function TopologyView({
                                 <span className="topo-node-title" style={{ flex: 1 }}>
                                   {c.name}
                                 </span>
-                                {showCves && cve && (
-                                  cve.critical > 0 ? (
+                                {showCves &&
+                                  cve &&
+                                  (cve.critical > 0 ? (
                                     <span className="pill pill-danger mono">
                                       {cve.critical}C
                                     </span>
@@ -1097,13 +1629,10 @@ export function TopologyView({
                                     </span>
                                   ) : (
                                     <span className="pill pill-ok">Clean</span>
-                                  )
-                                )}
+                                  ))}
                               </div>
 
-                              <div className="topo-node-sub mono">
-                                {c.image}
-                              </div>
+                              <div className="topo-node-sub mono">{c.image}</div>
 
                               {cRoutes.length > 0 && (
                                 <div className="topo-route-chips">
@@ -1135,6 +1664,147 @@ export function TopologyView({
               </div>
             )}
           </div>
+
+          {/* Bottom Full-Width Band: External Cloud & Production (Untitled Merchant on Firebase) */}
+          {showCloudBand && merchant && (
+            <div className="topo-cloud-band">
+              <div className="topo-col-head">
+                <span>External Cloud · Production</span>
+                <span className="mono">
+                  Firebase{merchant.firebaseProjectId ? ` · ${merchant.firebaseProjectId}` : ""}
+                </span>
+              </div>
+
+              <div className="topo-cloud-row">
+                <button
+                  ref={registerNode("cloud-merchant")}
+                  type="button"
+                  className={`topo-node topo-cloud-primary ${nodeToneClass("cloud-merchant")}`}
+                  onClick={() => handleSelect("cloud-merchant")}
+                  onMouseEnter={() => setHoveredId("cloud-merchant")}
+                  onMouseLeave={() => setHoveredId(null)}
+                >
+                  <div className="topo-node-top">
+                    <div className="topo-node-icon merchant-icon">
+                      <Store size={15} />
+                    </div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="topo-node-title">{merchant.name}</div>
+                      <div className="topo-node-sub mono">
+                        {merchant.storeProbe?.url
+                          ? extractHostFromUrl(merchant.storeProbe.url)
+                          : merchant.firebaseProjectId || "Firebase Webstore"}
+                      </div>
+                    </div>
+                    <span
+                      className={`status-dot ${
+                        merchant.liveStatsError ||
+                        merchant.storeProbe?.reachability === "offline"
+                          ? "danger"
+                          : merchant.liveStats ||
+                              merchant.storeProbe?.reachability === "online"
+                            ? "ok"
+                            : "muted"
+                      }`}
+                    />
+                  </div>
+                  <div className="topo-node-meta mono">
+                    <span>
+                      {merchant.liveStats
+                        ? `${merchant.liveStats.inventory?.activeCount ?? merchant.liveStats.inventory?.totalItems ?? "—"} active`
+                        : merchant.storeProbe?.reachability === "online"
+                          ? `HTTP ${merchant.storeProbe.statusCode ?? 200} · ${merchant.storeProbe.latencyMs ?? 0}ms`
+                          : "Configure URL in Settings"}
+                    </span>
+                    <span>
+                      {data.settings.merchantSummaryUrl
+                        ? "/api/summary"
+                        : "Firebase"}
+                    </span>
+                  </div>
+                </button>
+
+                <div className="topo-cloud-channels">
+                  {merchantChannels.map((ch) => {
+                    const dot =
+                      ch.status === "ok"
+                        ? "ok"
+                        : ch.status === "error" || ch.status === "disconnected"
+                          ? "danger"
+                          : ch.status === "warn" || ch.status === "syncing"
+                            ? "warn"
+                            : "muted";
+                    return (
+                      <button
+                        key={ch.id}
+                        ref={registerNode(ch.id)}
+                        type="button"
+                        className={`topo-node topo-cloud-channel ${nodeToneClass(ch.id)}`}
+                        onClick={() => handleSelect(ch.id)}
+                        onMouseEnter={() => setHoveredId(ch.id)}
+                        onMouseLeave={() => setHoveredId(null)}
+                      >
+                        <div className="topo-node-top">
+                          <span className={`status-dot ${dot}`} />
+                          <span className="topo-node-title" style={{ flex: 1 }}>
+                            {ch.name}
+                          </span>
+                          <ShoppingBag size={12} style={{ color: "var(--ink-muted)" }} />
+                        </div>
+                        <div className="topo-node-meta mono">
+                          <span>
+                            {ch.listedCount !== null
+                              ? `${ch.listedCount} listed`
+                              : ch.status === "configured"
+                                ? "Sync target"
+                                : ch.status}
+                          </span>
+                          {ch.errorCount && ch.errorCount > 0 ? (
+                            <span style={{ color: "var(--status-danger)" }}>
+                              {ch.errorCount} err
+                            </span>
+                          ) : null}
+                        </div>
+                      </button>
+                    );
+                  })}
+
+                  {merchant.deploy && (
+                    <button
+                      ref={registerNode("cloud-github")}
+                      type="button"
+                      className={`topo-node topo-cloud-channel ${nodeToneClass("cloud-github")}`}
+                      onClick={() => handleSelect("cloud-github")}
+                      onMouseEnter={() => setHoveredId("cloud-github")}
+                      onMouseLeave={() => setHoveredId(null)}
+                    >
+                      <div className="topo-node-top">
+                        <span
+                          className={`status-dot ${
+                            merchant.deploy.status === "success"
+                              ? "ok"
+                              : merchant.deploy.status === "failure"
+                                ? "danger"
+                                : merchant.deploy.status === "running"
+                                  ? "warn"
+                                  : "muted"
+                          }`}
+                        />
+                        <span className="topo-node-title" style={{ flex: 1 }}>
+                          GitHub CI
+                        </span>
+                        <GitBranch size={12} style={{ color: "var(--ink-muted)" }} />
+                      </div>
+                      <div className="topo-node-meta mono">
+                        <span>{merchant.deploy.commitSha || merchant.deploy.status}</span>
+                        <span>Actions</span>
+                      </div>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* ===== Contextual Inspector Side Panel ===== */}
@@ -1174,14 +1844,14 @@ export function TopologyView({
                   <div className="stat-tile-value">{effectiveRoutes.length}</div>
                 </div>
                 <div className="stat-tile">
-                  <div className="stat-tile-label">Docker Nets</div>
-                  <div className="stat-tile-value">{uniqueNetworks.size}</div>
+                  <div className="stat-tile-label">API Flows</div>
+                  <div className="stat-tile-value">{apiLinks.length}</div>
                 </div>
               </div>
 
               <div className="topo-legend">
                 <div className="ops-subhead">
-                  <span>Traffic &amp; Link Legend</span>
+                  <span>Traffic &amp; API Legend</span>
                 </div>
                 <div className="topo-legend-row">
                   <span className="topo-legend-line kind-https" />
@@ -1190,6 +1860,14 @@ export function TopologyView({
                 <div className="topo-legend-row">
                   <span className="topo-legend-line kind-lan_proxy" />
                   <span>Caddy HTTPS → LAN VM / LXC</span>
+                </div>
+                <div className="topo-legend-row">
+                  <span className="topo-legend-line kind-api" />
+                  <span>Live API Collector / REST Flow</span>
+                </div>
+                <div className="topo-legend-row">
+                  <span className="topo-legend-line kind-cloud_sync" />
+                  <span>Firebase ↔ Channel Sync (Square/eBay/Poshmark)</span>
                 </div>
                 <div className="topo-legend-row">
                   <span className="topo-legend-line kind-dns" />
@@ -1206,6 +1884,55 @@ export function TopologyView({
                   </div>
                 )}
               </div>
+
+              {apiLinks.length > 0 && (
+                <>
+                  <div className="ops-subhead">
+                    <span>Active API Flows</span>
+                    <button
+                      type="button"
+                      className="merchant-inline-cta"
+                      style={{ padding: 0, fontSize: 11 }}
+                      onClick={() => setFilter(filter === "apis" ? "all" : "apis")}
+                    >
+                      {filter === "apis" ? "Show Full Map" : "Focus APIs →"}
+                    </button>
+                  </div>
+                  <div className="topo-inspector-list">
+                    {apiLinks.slice(0, 7).map((link) => (
+                      <button
+                        key={link.id}
+                        type="button"
+                        className="ops-row ops-row-btn"
+                        onClick={() => setSelectedId(link.to)}
+                      >
+                        <div className="mini-row-left">
+                          <span
+                            className={`status-dot ${
+                              link.status === "ok"
+                                ? "ok"
+                                : link.status === "error"
+                                  ? "danger"
+                                  : link.status === "warn"
+                                    ? "warn"
+                                    : "muted"
+                            }`}
+                          />
+                          <div style={{ minWidth: 0 }}>
+                            <div className="mini-row-title">
+                              {link.fromLabel} <ArrowRight size={10} style={{ verticalAlign: "middle" }} /> {link.toLabel}
+                            </div>
+                            <div className="mini-row-sub mono">{link.endpoint}</div>
+                          </div>
+                        </div>
+                        <span className="type-tag">
+                          {link.latencyMs !== null ? `${link.latencyMs}ms` : link.auth}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
 
               <div className="card-footer-note">
                 <span>Auto-updates on every dashboard refresh</span>
@@ -1315,6 +2042,7 @@ export function TopologyView({
                   AdGuard Home API metrics are not configured yet.
                 </p>
               )}
+              {renderApiConnectionsFor("adguard")}
               <a
                 href="https://dns.home.arpa"
                 target="_blank"
@@ -1442,6 +2170,8 @@ export function TopologyView({
                 <p className="modal-desc">Proxmox VE is not configured.</p>
               )}
 
+              {renderApiConnectionsFor("pve-host")}
+
               <a
                 href={pveHostRoutes[0]?.url || data.settings.proxmoxUrl}
                 target="_blank"
@@ -1534,6 +2264,8 @@ export function TopologyView({
                   </div>
                 </>
               )}
+
+              {renderApiConnectionsFor(`guest-${selectedGuest.vmid}`)}
             </>
           ) : selectedContainer ? (
             (() => {
@@ -1642,6 +2374,8 @@ export function TopologyView({
                     </>
                   )}
 
+                  {renderApiConnectionsFor(`container-${c.id}`)}
+
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
                     {stack && (
                       <button
@@ -1667,6 +2401,221 @@ export function TopologyView({
                 </>
               );
             })()
+          ) : selectedId === "cloud-merchant" && merchant ? (
+            <>
+              <div className="card-head">
+                <div className="card-title-group">
+                  <div className="app-badge merchant">
+                    <Store size={16} />
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <h3 className="card-title">{merchant.name}</h3>
+                    <div className="card-sub mono">
+                      Firebase{merchant.firebaseProjectId ? ` · ${merchant.firebaseProjectId}` : ""}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-icon btn-sm btn-ghost"
+                  onClick={() => setSelectedId(null)}
+                  aria-label="Clear selection"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+
+              <div className="topo-kv-list mono">
+                <div className="topo-kv">
+                  <span>Storefront</span>
+                  <strong>
+                    {merchant.storeProbe
+                      ? `${merchant.storeProbe.reachability} (${merchant.storeProbe.latencyMs ?? 0}ms)`
+                      : "Not set"}
+                  </strong>
+                </div>
+                <div className="topo-kv">
+                  <span>Summary API</span>
+                  <strong>
+                    {merchant.liveStats
+                      ? "Connected"
+                      : merchant.liveStatsError
+                        ? "Error"
+                        : "Not configured"}
+                  </strong>
+                </div>
+                {merchant.liveStats?.inventory && (
+                  <div className="topo-kv">
+                    <span>Active Items</span>
+                    <strong>
+                      {merchant.liveStats.inventory.activeCount ??
+                        merchant.liveStats.inventory.totalItems ??
+                        "—"}
+                    </strong>
+                  </div>
+                )}
+                {merchant.liveStats?.orders?.pendingFulfillment !== null &&
+                  merchant.liveStats?.orders?.pendingFulfillment !== undefined && (
+                    <div className="topo-kv">
+                      <span>Open Orders</span>
+                      <strong>{merchant.liveStats.orders.pendingFulfillment}</strong>
+                    </div>
+                  )}
+              </div>
+
+              {renderApiConnectionsFor("cloud-merchant")}
+
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {merchant.storeProbe?.url && (
+                  <a
+                    href={merchant.storeProbe.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn-primary btn-sm"
+                  >
+                    Open Store <ArrowUpRight size={13} />
+                  </a>
+                )}
+                <a
+                  href={
+                    merchant.firebaseProjectId
+                      ? `https://console.firebase.google.com/project/${encodeURIComponent(merchant.firebaseProjectId)}/overview`
+                      : "https://console.firebase.google.com"
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-sm"
+                >
+                  <Flame size={13} />
+                  Firebase
+                </a>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onOpenSettings("merchant")}
+                >
+                  Configure
+                </button>
+              </div>
+            </>
+          ) : selectedChannel ? (
+            <>
+              <div className="card-head">
+                <div className="card-title-group">
+                  <div className="app-badge merchant">
+                    <Cloud size={16} />
+                  </div>
+                  <div>
+                    <h3 className="card-title">{selectedChannel.name}</h3>
+                    <div className="card-sub mono">Channel Sync Target</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-icon btn-sm btn-ghost"
+                  onClick={() => setSelectedId(null)}
+                  aria-label="Clear selection"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+
+              <div className="topo-kv-list mono">
+                <div className="topo-kv">
+                  <span>Status</span>
+                  <strong>{selectedChannel.status}</strong>
+                </div>
+                {selectedChannel.listedCount !== null && (
+                  <div className="topo-kv">
+                    <span>Listed</span>
+                    <strong>{selectedChannel.listedCount.toLocaleString("en-US")}</strong>
+                  </div>
+                )}
+                {selectedChannel.pendingCount !== null && (
+                  <div className="topo-kv">
+                    <span>Pending</span>
+                    <strong>{selectedChannel.pendingCount}</strong>
+                  </div>
+                )}
+                {selectedChannel.errorCount !== null && (
+                  <div className="topo-kv">
+                    <span>Errors</span>
+                    <strong>{selectedChannel.errorCount}</strong>
+                  </div>
+                )}
+                {selectedChannel.detail && (
+                  <div className="topo-kv">
+                    <span>Note</span>
+                    <strong title={selectedChannel.detail}>{selectedChannel.detail}</strong>
+                  </div>
+                )}
+              </div>
+
+              {renderApiConnectionsFor(selectedChannel.id)}
+
+              {selectedChannel.href && (
+                <a
+                  href={selectedChannel.href}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-primary btn-sm"
+                  style={{ alignSelf: "flex-start" }}
+                >
+                  Open {selectedChannel.name} <ArrowUpRight size={13} />
+                </a>
+              )}
+            </>
+          ) : selectedId === "cloud-github" && merchant?.deploy ? (
+            <>
+              <div className="card-head">
+                <div className="card-title-group">
+                  <div className="app-badge infra">
+                    <GitBranch size={16} />
+                  </div>
+                  <div>
+                    <h3 className="card-title">GitHub Actions</h3>
+                    <div className="card-sub mono">{merchant.deploy.repo}</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-icon btn-sm btn-ghost"
+                  onClick={() => setSelectedId(null)}
+                  aria-label="Clear selection"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+              <div className="topo-kv-list mono">
+                <div className="topo-kv">
+                  <span>Workflow</span>
+                  <strong>{merchant.deploy.workflowName || "—"}</strong>
+                </div>
+                <div className="topo-kv">
+                  <span>Status</span>
+                  <strong>{merchant.deploy.status}</strong>
+                </div>
+                {merchant.deploy.commitSha && (
+                  <div className="topo-kv">
+                    <span>Commit</span>
+                    <strong>{merchant.deploy.commitSha}</strong>
+                  </div>
+                )}
+              </div>
+              {merchant.deploy.commitMessage && (
+                <p className="modal-desc">{merchant.deploy.commitMessage}</p>
+              )}
+              {renderApiConnectionsFor("cloud-github")}
+              <a
+                href={merchant.deploy.htmlUrl || `https://github.com/${merchant.deploy.repo}`}
+                target="_blank"
+                rel="noreferrer"
+                className="btn btn-primary btn-sm"
+                style={{ alignSelf: "flex-start" }}
+              >
+                Open GitHub <ArrowUpRight size={13} />
+              </a>
+            </>
           ) : (
             <div className="topo-empty-note">
               <AlertTriangle size={16} />
