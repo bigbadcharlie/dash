@@ -58,3 +58,30 @@ If **Budget** has `APP_PASSCODE` enabled, set the same random string as:
 - **Dashboard Token** in Dash **Settings → Personal Apps → Budget** (or `BUDGET_DASHBOARD_TOKEN` in `dash/.env`)
 
 If Budget's passcode is off, no token is needed.
+
+## Host Updater Setup (Per-Container "Pull & Rebuild" Buttons)
+
+To enable one-click **Pull & Rebuild** buttons on your apps and containers without giving `dash` write access to `/var/run/docker.sock`, run the bundled zero-dependency Python 3 updater daemon on VM `102` as your `ops` user:
+
+```bash
+cd ~/homelab/apps/dash/host-updater
+cp .env.example .env
+# Generate a random token and write it into .env:
+TOKEN=$(openssl rand -hex 24)
+sed -i "s/^UPDATER_TOKEN=.*/UPDATER_TOKEN=$TOKEN/" .env
+chmod 600 .env
+echo "Save this token for Dash Settings: $TOKEN"
+
+# Install and start the systemd unit:
+sudo cp homelab-updater.service /etc/systemd/system/homelab-updater.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now homelab-updater
+sudo systemctl status homelab-updater --no-pager
+```
+
+Then open **Dash → Settings → Infrastructure → Host Updater (Pull & Rebuild)**:
+- **Updater Endpoint:** `http://host.docker.internal:9410`
+- **Shared Token:** paste the `$TOKEN` printed above
+- Click **Test** → **Save Changes**
+
+> Security: `updater.py` binds only to `172.17.0.1:9410` (Docker bridge — unreachable from `192.168.86.0/24`), requires `Authorization: Bearer <UPDATER_TOKEN>`, and only permits `git pull --ff-only && docker compose up -d --build` (or `docker compose pull && docker compose up -d` for non-git stacks) on direct subdirectories of `/home/ops/homelab/apps`.

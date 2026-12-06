@@ -39,6 +39,9 @@ const DEFAULTS = {
 
   dockerProxyUrl: "http://docker-socket-proxy:2375",
   dockerEnabled: true,
+
+  updaterUrl: "http://host.docker.internal:9410",
+  updaterEnabled: true,
 };
 
 function readRawMap(): Record<string, string> {
@@ -142,6 +145,7 @@ export function getResolvedConfig(): ResolvedDashConfig {
   const budgetTok = resolveSecret(map, "budget_dashboard_token", "BUDGET_DASHBOARD_TOKEN");
   const pveSec = resolveSecret(map, "proxmox_token_secret", "PROXMOX_TOKEN_SECRET");
   const agPass = resolveSecret(map, "adguard_password", "ADGUARD_PASSWORD");
+  const updTok = resolveSecret(map, "updater_token", "UPDATER_TOKEN");
 
   return {
     title: resolveString(map, "title", null, DEFAULTS.title) || DEFAULTS.title,
@@ -188,6 +192,13 @@ export function getResolvedConfig(): ResolvedDashConfig {
 
     dockerProxyUrl: resolveString(map, "docker_proxy_url", "DOCKER_PROXY_URL", DEFAULTS.dockerProxyUrl),
     dockerEnabled: resolveBool(map, "docker_enabled", null, DEFAULTS.dockerEnabled),
+
+    updaterUrl: resolveString(map, "updater_url", "UPDATER_URL", DEFAULTS.updaterUrl),
+    updaterEnabled: resolveBool(map, "updater_enabled", null, DEFAULTS.updaterEnabled),
+    updaterToken: updTok.value,
+    updaterTokenConfigured: Boolean(updTok.value),
+    updaterTokenSource: updTok.source,
+    updaterTokenPreview: updTok.value ? maskSecret(updTok.value) : null,
   };
 }
 
@@ -197,11 +208,13 @@ export function getPublicSettings(): DashPublicSettings {
     budgetToken: _bt,
     proxmoxTokenSecret: _ps,
     adguardPassword: _ap,
+    updaterToken: _ut,
     ...pub
   } = full;
   void _bt;
   void _ps;
   void _ap;
+  void _ut;
   return pub;
 }
 
@@ -222,6 +235,7 @@ export function updateSettings(payload: Record<string, unknown>): DashPublicSett
     ["adguardUrl", "adguard_url"],
     ["adguardUsername", "adguard_username"],
     ["dockerProxyUrl", "docker_proxy_url"],
+    ["updaterUrl", "updater_url"],
   ];
 
   for (const [field, dbKey] of stringMap) {
@@ -234,6 +248,7 @@ export function updateSettings(payload: Record<string, unknown>): DashPublicSett
     ["defaultPrivacyBlur", "default_privacy_blur"],
     ["proxmoxAllowInsecureTls", "proxmox_allow_insecure_tls"],
     ["dockerEnabled", "docker_enabled"],
+    ["updaterEnabled", "updater_enabled"],
   ];
   for (const [field, dbKey] of boolMap) {
     if (typeof payload[field] === "boolean") {
@@ -259,6 +274,7 @@ export function updateSettings(payload: Record<string, unknown>): DashPublicSett
     ["budgetToken", "clearBudgetToken", "budget_dashboard_token"],
     ["proxmoxTokenSecret", "clearProxmoxSecret", "proxmox_token_secret"],
     ["adguardPassword", "clearAdguardPassword", "adguard_password"],
+    ["updaterToken", "clearUpdaterToken", "updater_token"],
   ];
   for (const [field, clearFlag, dbKey] of secretMap) {
     if (payload[clearFlag] === true) {

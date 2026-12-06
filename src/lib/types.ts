@@ -74,12 +74,19 @@ export interface DashPublicSettings {
 
   dockerProxyUrl: string;
   dockerEnabled: boolean;
+
+  updaterUrl: string;
+  updaterEnabled: boolean;
+  updaterTokenConfigured: boolean;
+  updaterTokenSource: "settings" | "env" | "none";
+  updaterTokenPreview: string | null;
 }
 
 export interface ResolvedDashConfig extends DashPublicSettings {
   budgetToken: string | null;
   proxmoxTokenSecret: string | null;
   adguardPassword: string | null;
+  updaterToken: string | null;
 }
 
 export interface BudgetSummary {
@@ -261,6 +268,39 @@ export interface AttentionItem {
   href: string | null;
 }
 
+export interface UpdaterStack {
+  name: string;
+  mode: "git" | "image";
+  branch: string | null;
+  commit: string | null;
+  subject: string | null;
+  busy: boolean;
+  activeJobId: string | null;
+  lastJob: {
+    jobId: string;
+    status: "running" | "succeeded" | "failed";
+    startedAt: string;
+    finishedAt: string | null;
+    exitCode: number | null;
+  } | null;
+}
+
+export interface UpdaterSummary {
+  appsDir: string;
+  stacks: UpdaterStack[];
+}
+
+export interface UpdaterJob {
+  jobId: string;
+  stack: string;
+  mode: "git" | "image";
+  status: "running" | "succeeded" | "failed";
+  startedAt: string;
+  finishedAt: string | null;
+  exitCode: number | null;
+  output: string;
+}
+
 export interface DashboardPayload {
   generatedAt: string;
   fromCache: boolean;
@@ -275,6 +315,7 @@ export interface DashboardPayload {
     proxmox: ModuleResult<ProxmoxSummary>;
     adguard: ModuleResult<AdGuardSummary>;
     docker: ModuleResult<DockerSummary>;
+    updater: ModuleResult<UpdaterSummary>;
   };
   services: ServiceLinkWithStatus[];
 }

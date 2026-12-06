@@ -1,0 +1,17 @@
+[Unit]
+Description=Homelab Stack Updater Daemon (for HomeHub Dash)
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+User=ops
+Group=ops
+WorkingDirectory=/home/ops/homelab/apps/dash/host-updater
+EnvironmentFile=/home/ops/homelab/apps/dash/host-updater/.env
+ExecStart=/usr/bin/python3 /home/ops/homelab/apps/dash/host-updater/updater.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

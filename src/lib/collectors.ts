@@ -18,6 +18,7 @@ import type {
   ResolvedDashConfig,
   ServiceLinkWithStatus,
   TravelSummary,
+  UpdaterSummary,
 } from "./types";
 
 const CACHE_TTL_MS = 15_000;
@@ -654,6 +655,44 @@ function buildAttentionList(params: {
   return items.sort((a, b) => order[a.severity] - order[b.severity]);
 }
 
+export async function collectUpdater(
+  config: ResolvedDashConfig
+): Promise<ModuleResult<UpdaterSummary>> {
+  const fetchedAt = new Date().toISOString();
+  const base = trimTrailingSlash(config.updaterUrl);
+  const token = config.updaterToken?.trim();
+
+  if (!config.updaterEnabled || !base || !token) {
+    return {
+      state: "unconfigured",
+      data: null,
+      error:
+        "Set up host-updater on VM 102 and add UPDATER_TOKEN in Settings → Infrastructure to enable Pull & Rebuild buttons.",
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+
+  try {
+    const { data, latencyMs } = await requestJson<UpdaterSummary>(
+      `${base}/stacks`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        timeoutMs: 4000,
+      }
+    );
+    return { state: "ok", data, error: null, latencyMs, fetchedAt };
+  } catch (err) {
+    return {
+      state: "error",
+      data: null,
+      error: errMsg(err),
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+}
+
 export async function getDashboardData(forceRefresh = false): Promise<DashboardPayload> {
   const now = Date.now();
   if (
@@ -667,7 +706,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
   const config = getResolvedConfig();
   const publicSettings = getPublicSettings();
 
-  const [budget, garage, travel, proxmox, adguard, docker, services] =
+  const [budget, garage, travel, proxmox, adguard, docker, updater, services] =
     await Promise.all([
       collectBudget(config),
       collectGarage(config),
@@ -675,6 +714,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
       collectProxmox(config),
       collectAdGuard(config),
       collectDocker(config),
+      collectUpdater(config),
       checkServiceLinks(),
     ]);
 
@@ -693,7 +733,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     settings: publicSettings,
     attention,
     apps: { budget, garage, travel },
-    infra: { proxmox, adguard, docker },
+    infra: { proxmox, adguard, docker, updater },
     services,
   };
 

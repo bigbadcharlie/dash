@@ -10,6 +10,7 @@ import {
   Compass,
   Container,
   Database,
+  DownloadCloud,
   Eye,
   EyeOff,
   Globe,
@@ -30,7 +31,9 @@ import {
 import type {
   DashboardPayload,
   ServiceIconName,
+  UpdaterStack,
 } from "@/lib/types";
+import { BuildLogModal } from "./BuildLogModal";
 import { SettingsDrawer, type SettingsTab } from "./SettingsDrawer";
 import { SuiteBar } from "./SuiteBar";
 
@@ -145,6 +148,7 @@ export function DashboardApp({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("apps");
   const [dockerFilter, setDockerFilter] = useState<"all" | "running" | "issues">("all");
+  const [rebuildingStack, setRebuildingStack] = useState<UpdaterStack | null>(null);
 
   // Sync saved theme & privacy preference from browser localStorage after hydration
   useEffect(() => {
@@ -252,6 +256,26 @@ export function DashboardApp({
   const pveMod = data?.infra.proxmox;
   const agMod = data?.infra.adguard;
   const dockerMod = data?.infra.docker;
+  const updaterMod = data?.infra.updater;
+
+  const updaterStacks = updaterMod?.data?.stacks || [];
+  function findStackForName(name: string): UpdaterStack | null {
+    const lower = name.toLowerCase();
+    const exact = updaterStacks.find((s) => s.name.toLowerCase() === lower);
+    if (exact) return exact;
+    // Handle compose-prefixed container names like "wyze-bridge-1" or "hello-nginx-1"
+    return (
+      updaterStacks.find(
+        (s) =>
+          lower.startsWith(`${s.name.toLowerCase()}-`) ||
+          lower.startsWith(`${s.name.toLowerCase()}_`)
+      ) || null
+    );
+  }
+
+  const budgetStack = findStackForName("budget");
+  const garageStack = findStackForName("garage");
+  const travelStack = findStackForName("travel");
 
   const allContainers = dockerMod.data?.containers || [];
   const filteredContainers =
@@ -442,9 +466,22 @@ export function DashboardApp({
                           </div>
                         </div>
                       </div>
-                      <a href={suiteUrls.budget} className="card-open-link">
-                        Open <ArrowUpRight size={13} />
-                      </a>
+                      <div className="card-head-actions">
+                        {budgetStack && (
+                          <button
+                            type="button"
+                            className="rebuild-btn"
+                            onClick={() => setRebuildingStack(budgetStack)}
+                            title="Pull latest code & rebuild Budget"
+                          >
+                            <DownloadCloud size={12} />
+                            Update
+                          </button>
+                        )}
+                        <a href={suiteUrls.budget} className="card-open-link">
+                          Open <ArrowUpRight size={13} />
+                        </a>
+                      </div>
                     </div>
 
                     {budgetMod?.state === "ok" && budgetMod.data ? (
@@ -593,9 +630,22 @@ export function DashboardApp({
                           </div>
                         </div>
                       </div>
-                      <a href={suiteUrls.garage} className="card-open-link">
-                        Open <ArrowUpRight size={13} />
-                      </a>
+                      <div className="card-head-actions">
+                        {garageStack && (
+                          <button
+                            type="button"
+                            className="rebuild-btn"
+                            onClick={() => setRebuildingStack(garageStack)}
+                            title="Pull latest code & rebuild GarageLog"
+                          >
+                            <DownloadCloud size={12} />
+                            Update
+                          </button>
+                        )}
+                        <a href={suiteUrls.garage} className="card-open-link">
+                          Open <ArrowUpRight size={13} />
+                        </a>
+                      </div>
                     </div>
 
                     {garageMod?.state === "ok" && garageMod.data ? (
@@ -736,9 +786,22 @@ export function DashboardApp({
                           <div className="card-sub">World Travel Push-Pin Atlas</div>
                         </div>
                       </div>
-                      <a href={suiteUrls.travel} className="card-open-link">
-                        Open <ArrowUpRight size={13} />
-                      </a>
+                      <div className="card-head-actions">
+                        {travelStack && (
+                          <button
+                            type="button"
+                            className="rebuild-btn"
+                            onClick={() => setRebuildingStack(travelStack)}
+                            title="Pull latest code & rebuild PinAtlas"
+                          >
+                            <DownloadCloud size={12} />
+                            Update
+                          </button>
+                        )}
+                        <a href={suiteUrls.travel} className="card-open-link">
+                          Open <ArrowUpRight size={13} />
+                        </a>
+                      </div>
                     </div>
 
                     {travelMod?.state === "ok" && travelMod.data ? (
@@ -1241,6 +1304,7 @@ export function DashboardApp({
                                   : c.state === "running"
                                     ? "ok"
                                     : "warn";
+                              const stack = findStackForName(c.name);
                               return (
                                 <div key={c.id} className="container-row">
                                   <div className="mini-row-left">
@@ -1252,9 +1316,33 @@ export function DashboardApp({
                                       </div>
                                     </div>
                                   </div>
-                                  <span className="mini-row-right">
-                                    {c.status || c.state}
-                                  </span>
+                                  <div
+                                    style={{
+                                      display: "flex",
+                                      alignItems: "center",
+                                      gap: 8,
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    <span className="mini-row-right">
+                                      {c.status || c.state}
+                                    </span>
+                                    {stack && (
+                                      <button
+                                        type="button"
+                                        className="rebuild-btn"
+                                        onClick={() => setRebuildingStack(stack)}
+                                        title={
+                                          stack.mode === "git"
+                                            ? `Git pull & rebuild ${stack.name}`
+                                            : `Pull latest image for ${stack.name}`
+                                        }
+                                      >
+                                        <DownloadCloud size={12} />
+                                        {stack.mode === "git" ? "Rebuild" : "Pull"}
+                                      </button>
+                                    )}
+                                  </div>
                                 </div>
                               );
                             })}
@@ -1262,7 +1350,20 @@ export function DashboardApp({
                         )}
 
                         <div className="card-footer-note">
-                          <span>Read-only socket proxy</span>
+                          {updaterMod?.state === "ok" ? (
+                            <span>
+                              Host Updater ready · {updaterStacks.length} stacks
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-ghost"
+                              style={{ padding: "0 6px", height: 22, fontSize: 11.5 }}
+                              onClick={() => openSettings("infra")}
+                            >
+                              Enable Pull &amp; Rebuild →
+                            </button>
+                          )}
                           <a
                             href="http://dockge.home.arpa"
                             target="_blank"
@@ -1307,6 +1408,15 @@ export function DashboardApp({
         settings={data.settings}
         onClose={() => setSettingsOpen(false)}
         onSaved={async () => {
+          await fetchDashboard(true);
+        }}
+      />
+
+      <BuildLogModal
+        key={rebuildingStack?.name || "closed"}
+        stack={rebuildingStack}
+        onClose={() => setRebuildingStack(null)}
+        onFinished={async () => {
           await fetchDashboard(true);
         }}
       />

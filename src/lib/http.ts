@@ -10,7 +10,7 @@ export interface HttpResponseData {
 export function requestText(
   urlStr: string,
   options: {
-    method?: "GET" | "HEAD";
+    method?: "GET" | "HEAD" | "POST";
     headers?: Record<string, string>;
     timeoutMs?: number;
     allowInsecureTls?: boolean;
@@ -43,6 +43,7 @@ export function requestText(
         headers: {
           Accept: "application/json, text/plain, */*",
           "User-Agent": "HomelabDash/1.0",
+          ...(method === "POST" ? { "Content-Length": "0" } : {}),
           ...headers,
         },
         timeout: timeoutMs,
@@ -78,12 +79,16 @@ export function requestText(
 export async function requestJson<T>(
   urlStr: string,
   options: {
+    method?: "GET" | "POST";
     headers?: Record<string, string>;
     timeoutMs?: number;
     allowInsecureTls?: boolean;
   } = {}
 ): Promise<{ data: T; status: number; latencyMs: number }> {
-  const res = await requestText(urlStr, { ...options, method: "GET" });
+  const res = await requestText(urlStr, {
+    ...options,
+    method: options.method || "GET",
+  });
   if (res.status < 200 || res.status >= 300) {
     let detail = "";
     try {

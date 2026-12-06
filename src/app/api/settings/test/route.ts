@@ -6,6 +6,7 @@ import {
   collectGarage,
   collectProxmox,
   collectTravel,
+  collectUpdater,
 } from "@/lib/collectors";
 import { getResolvedConfig } from "@/lib/settings";
 import type { ResolvedDashConfig } from "@/lib/types";
@@ -18,7 +19,8 @@ type TestTarget =
   | "travel"
   | "proxmox"
   | "adguard"
-  | "docker";
+  | "docker"
+  | "updater";
 
 interface TestRequestBody {
   target?: TestTarget;
@@ -36,6 +38,8 @@ interface TestRequestBody {
     adguardUsername?: string;
     adguardPassword?: string;
     dockerProxyUrl?: string;
+    updaterUrl?: string;
+    updaterToken?: string;
   };
 }
 
@@ -75,6 +79,11 @@ export async function POST(req: NextRequest) {
         : base.adguardPassword,
       dockerProxyUrl: ov.dockerProxyUrl?.trim() ?? base.dockerProxyUrl,
       dockerEnabled: true,
+      updaterUrl: ov.updaterUrl?.trim() ?? base.updaterUrl,
+      updaterToken: ov.updaterToken?.trim()
+        ? ov.updaterToken.trim()
+        : base.updaterToken,
+      updaterEnabled: true,
     };
 
     switch (target) {
@@ -160,6 +169,21 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           ok: false,
           message: res.error || "Unable to reach Docker Socket Proxy.",
+        });
+      }
+      case "updater": {
+        const res = await collectUpdater(merged);
+        if (res.state === "ok" && res.data) {
+          const names = res.data.stacks.map((s) => s.name).join(", ");
+          return NextResponse.json({
+            ok: true,
+            latencyMs: res.latencyMs,
+            message: `Connected (${res.latencyMs}ms) · ${res.data.stacks.length} stacks (${names || "none"})`,
+          });
+        }
+        return NextResponse.json({
+          ok: false,
+          message: res.error || "Unable to reach Host Updater.",
         });
       }
       default:

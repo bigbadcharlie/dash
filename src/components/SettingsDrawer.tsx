@@ -25,7 +25,8 @@ type TestTarget =
   | "travel"
   | "proxmox"
   | "adguard"
-  | "docker";
+  | "docker"
+  | "updater";
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -131,6 +132,11 @@ export function SettingsDrawer({
   const [dockerProxyUrl, setDockerProxyUrl] = useState(settings.dockerProxyUrl);
   const [dockerEnabled, setDockerEnabled] = useState(settings.dockerEnabled);
 
+  const [updaterUrl, setUpdaterUrl] = useState(settings.updaterUrl);
+  const [updaterEnabled, setUpdaterEnabled] = useState(settings.updaterEnabled);
+  const [updaterTokenInput, setUpdaterTokenInput] = useState("");
+  const [clearUpdaterToken, setClearUpdaterToken] = useState(false);
+
   const [tests, setTests] = useState<Partial<Record<TestTarget, TestStatus>>>({});
 
   // Services state
@@ -185,6 +191,11 @@ export function SettingsDrawer({
 
     setDockerProxyUrl(settings.dockerProxyUrl);
     setDockerEnabled(settings.dockerEnabled);
+
+    setUpdaterUrl(settings.updaterUrl);
+    setUpdaterEnabled(settings.updaterEnabled);
+    setUpdaterTokenInput("");
+    setClearUpdaterToken(false);
   }, [open, initialTab, settings]);
 
   useEffect(() => {
@@ -239,6 +250,8 @@ export function SettingsDrawer({
             adguardUsername,
             adguardPassword: adguardPasswordInput || undefined,
             dockerProxyUrl,
+            updaterUrl,
+            updaterToken: updaterTokenInput || undefined,
           },
         }),
       });
@@ -296,6 +309,10 @@ export function SettingsDrawer({
           clearAdguardPassword,
           dockerProxyUrl,
           dockerEnabled,
+          updaterUrl,
+          updaterEnabled,
+          updaterToken: updaterTokenInput,
+          clearUpdaterToken,
         }),
       });
       if (!res.ok) {
@@ -749,6 +766,69 @@ export function SettingsDrawer({
                   </span>
                 </div>
                 {renderTestBanner("docker")}
+              </div>
+
+              <div className="config-group">
+                <div className="config-group-head">
+                  <h3 className="config-group-title">Host Updater (Pull &amp; Rebuild)</h3>
+                  {renderTestButton("updater")}
+                </div>
+                <label className="toggle-row">
+                  <span>Enable Pull &amp; Rebuild buttons for stacks</span>
+                  <input
+                    type="checkbox"
+                    checked={updaterEnabled}
+                    onChange={(e) => setUpdaterEnabled(e.target.checked)}
+                  />
+                </label>
+                <div className="field">
+                  <label htmlFor="cfg-updater-url">Updater Endpoint</label>
+                  <input
+                    id="cfg-updater-url"
+                    className="input mono"
+                    value={updaterUrl}
+                    onChange={(e) => setUpdaterUrl(e.target.value)}
+                    placeholder="http://host.docker.internal:9410"
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="cfg-updater-token">
+                    Shared Token (<code>UPDATER_TOKEN</code>)
+                  </label>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input
+                      id="cfg-updater-token"
+                      type="password"
+                      className="input mono"
+                      value={updaterTokenInput}
+                      onChange={(e) => {
+                        setUpdaterTokenInput(e.target.value);
+                        setClearUpdaterToken(false);
+                      }}
+                      placeholder={
+                        settings.updaterTokenConfigured && !clearUpdaterToken
+                          ? `Saved (${settings.updaterTokenPreview})`
+                          : "Matches UPDATER_TOKEN in host-updater/.env"
+                      }
+                    />
+                    {settings.updaterTokenConfigured && !clearUpdaterToken && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger-text"
+                        onClick={() => {
+                          setClearUpdaterToken(true);
+                          setUpdaterTokenInput("");
+                        }}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <span className="field-hint">
+                    Runs on VM 102 as <code>ops</code> via <code>homelab-updater.service</code> (whitelisted to <code>~/homelab/apps</code>).
+                  </span>
+                </div>
+                {renderTestBanner("updater")}
               </div>
             </>
           )}
