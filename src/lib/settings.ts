@@ -21,13 +21,13 @@ const DEFAULTS = {
   ramWarnPct: 85,
   diskWarnPct: 80,
 
-  dashPublicUrl: "http://dash.home.arpa",
+  dashPublicUrl: "https://dash.home.arpa",
   budgetInternalUrl: "http://budget:3000",
-  budgetPublicUrl: "http://budget.home.arpa",
+  budgetPublicUrl: "https://budget.home.arpa",
   garageInternalUrl: "http://garage:3000",
-  garagePublicUrl: "http://garage.home.arpa",
+  garagePublicUrl: "https://garage.home.arpa",
   travelInternalUrl: "http://travel:3000",
-  travelPublicUrl: "http://travel.home.arpa",
+  travelPublicUrl: "https://travel.home.arpa",
 
   proxmoxUrl: "https://192.168.86.50:8006",
   proxmoxNode: "pve",

@@ -300,10 +300,11 @@ export function DashboardApp({
   }
 
   const suiteUrls = {
-    dash: data.settings.dashPublicUrl || "http://dash.home.arpa",
-    budget: data.settings.budgetPublicUrl || "http://budget.home.arpa",
-    garage: data.settings.garagePublicUrl || "http://garage.home.arpa",
-    travel: data.settings.travelPublicUrl || "http://travel.home.arpa",
+    dash: data.settings.dashPublicUrl || "https://dash.home.arpa",
+    budget: data.settings.budgetPublicUrl || "https://budget.home.arpa",
+    garage: data.settings.garagePublicUrl || "https://garage.home.arpa",
+    travel: data.settings.travelPublicUrl || "https://travel.home.arpa",
+    ops: data.settings.semaphorePublicUrl || "https://ops.home.arpa",
   };
 
   const budgetMod = data?.apps.budget;

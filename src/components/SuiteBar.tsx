@@ -1,6 +1,6 @@
 "use client";
 
-import { Compass, LayoutDashboard, Wallet, Wrench } from "lucide-react";
+import { Compass, LayoutDashboard, Terminal, Wallet, Wrench } from "lucide-react";
 
 interface SuiteBarProps {
   urls: {
@@ -8,16 +8,19 @@ interface SuiteBarProps {
     budget: string;
     garage: string;
     travel: string;
+    ops?: string;
   };
 }
 
 export function SuiteBar({ urls }: SuiteBarProps) {
   const apps = [
-    { id: "dash", label: "Dash", href: urls.dash || "http://dash.home.arpa", icon: LayoutDashboard },
-    { id: "budget", label: "Budget", href: urls.budget || "http://budget.home.arpa", icon: Wallet },
-    { id: "garage", label: "GarageLog", href: urls.garage || "http://garage.home.arpa", icon: Wrench },
-    { id: "travel", label: "PinAtlas", href: urls.travel || "http://travel.home.arpa", icon: Compass },
+    { id: "dash", label: "Dash", href: urls.dash || "https://dash.home.arpa", icon: LayoutDashboard },
+    { id: "budget", label: "Budget", href: urls.budget || "https://budget.home.arpa", icon: Wallet },
+    { id: "garage", label: "GarageLog", href: urls.garage || "https://garage.home.arpa", icon: Wrench },
+    { id: "travel", label: "PinAtlas", href: urls.travel || "https://travel.home.arpa", icon: Compass },
   ] as const;
+
+  const opsHref = urls.ops || "https://ops.home.arpa";
 
   return (
     <div className="suite-bar" role="navigation" aria-label="Homelab suite switcher">
@@ -41,6 +44,17 @@ export function SuiteBar({ urls }: SuiteBarProps) {
               </a>
             );
           })}
+          <span className="suite-bar-divider" aria-hidden="true" />
+          <a
+            href={opsHref}
+            target="_blank"
+            rel="noreferrer"
+            className="suite-bar-link suite-bar-link-ext"
+            title="Semaphore UI (Ops & Patching)"
+          >
+            <Terminal size={13} />
+            Ops
+          </a>
         </div>
       </div>
     </div>
