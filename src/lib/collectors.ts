@@ -1609,17 +1609,6 @@ export async function collectDownloadsVpn(
 
   if (qbitBase) {
     try {
-      let qbitHostHeader = "localhost:8080";
-      let qbitOriginHeader = "http://localhost:8080";
-      try {
-        const parsedQbit = new URL(qbitBase);
-        const portPart = parsedQbit.port ? `:${parsedQbit.port}` : "";
-        qbitHostHeader = `localhost${portPart}`;
-        qbitOriginHeader = `${parsedQbit.protocol}//${qbitHostHeader}`;
-      } catch {
-        // use default localhost:8080
-      }
-
       let cookieHeader: string | null = null;
       if (config.qbitPassword) {
         const formBody = `username=${encodeURIComponent(
@@ -1629,9 +1618,8 @@ export async function collectDownloadsVpn(
           method: "POST",
           headers: {
             "Content-Type": "application/x-www-form-urlencoded",
-            Host: qbitHostHeader,
-            Referer: qbitOriginHeader,
-            Origin: qbitOriginHeader,
+            Referer: qbitBase,
+            Origin: qbitBase,
           },
           body: formBody,
           timeoutMs: 4000,
@@ -1648,18 +1636,25 @@ export async function collectDownloadsVpn(
             );
           }
         } else if (loginRes.status === 403) {
+          const detail = loginRes.body.trim();
           throw new Error(
-            "qBittorrent login rejected (403 — check credentials or wait for IP ban timeout)."
+            detail
+              ? `qBittorrent 403: ${detail}`
+              : "qBittorrent login rejected (403 — check credentials or restart qbittorrent to clear IP ban)."
           );
         } else {
-          throw new Error(`qBittorrent auth returned HTTP ${loginRes.status}`);
+          const detail = loginRes.body.trim();
+          throw new Error(
+            detail
+              ? `qBittorrent auth HTTP ${loginRes.status}: ${detail}`
+              : `qBittorrent auth returned HTTP ${loginRes.status}`
+          );
         }
       }
 
       const qHeaders: Record<string, string> = {
-        Host: qbitHostHeader,
-        Referer: qbitOriginHeader,
-        Origin: qbitOriginHeader,
+        Referer: qbitBase,
+        Origin: qbitBase,
       };
       if (cookieHeader) {
         qHeaders.Cookie = cookieHeader;
