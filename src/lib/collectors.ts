@@ -1609,6 +1609,17 @@ export async function collectDownloadsVpn(
 
   if (qbitBase) {
     try {
+      let qbitHostHeader = "localhost:8080";
+      let qbitOriginHeader = "http://localhost:8080";
+      try {
+        const parsedQbit = new URL(qbitBase);
+        const portPart = parsedQbit.port ? `:${parsedQbit.port}` : "";
+        qbitHostHeader = `localhost${portPart}`;
+        qbitOriginHeader = `${parsedQbit.protocol}//${qbitHostHeader}`;
+      } catch {
+        // use default localhost:8080
+      }
+
       let cookieHeader: string | null = null;
       if (config.qbitPassword) {
         const formBody = `username=${encodeURIComponent(
@@ -1618,26 +1629,37 @@ export async function collectDownloadsVpn(
           method: "POST",
           headers: {
             "Content-Type": "application/x-www-form-urlencoded",
-            Referer: qbitBase,
-            Origin: qbitBase,
+            Host: qbitHostHeader,
+            Referer: qbitOriginHeader,
+            Origin: qbitOriginHeader,
           },
           body: formBody,
           timeoutMs: 4000,
         });
         if (loginRes.status >= 200 && loginRes.status < 300) {
           cookieHeader = extractSidCookie(loginRes.headers["set-cookie"]);
-          if (!cookieHeader && loginRes.body.trim().toLowerCase().includes("fail")) {
-            throw new Error("Invalid qBittorrent username or password.");
+          if (!cookieHeader) {
+            const bodyLower = loginRes.body.trim().toLowerCase();
+            if (bodyLower.includes("fail")) {
+              throw new Error("Invalid qBittorrent username or password.");
+            }
+            throw new Error(
+              `qBittorrent login returned "${loginRes.body.trim() || "no session cookie"}" — verify username & password.`
+            );
           }
         } else if (loginRes.status === 403) {
-          throw new Error("qBittorrent login rejected (403 — check credentials or ban limit).");
+          throw new Error(
+            "qBittorrent login rejected (403 — check credentials or wait for IP ban timeout)."
+          );
         } else {
           throw new Error(`qBittorrent auth returned HTTP ${loginRes.status}`);
         }
       }
 
       const qHeaders: Record<string, string> = {
-        Referer: qbitBase,
+        Host: qbitHostHeader,
+        Referer: qbitOriginHeader,
+        Origin: qbitOriginHeader,
       };
       if (cookieHeader) {
         qHeaders.Cookie = cookieHeader;
