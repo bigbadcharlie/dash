@@ -5,6 +5,7 @@ export interface HttpResponseData {
   status: number;
   body: string;
   latencyMs: number;
+  headers: Record<string, string | string[] | undefined>;
 }
 
 export function requestText(
@@ -99,6 +100,7 @@ export function requestText(
             status,
             body: Buffer.concat(chunks).toString("utf8"),
             latencyMs: Date.now() - started,
+            headers: res.headers,
           });
         });
       }

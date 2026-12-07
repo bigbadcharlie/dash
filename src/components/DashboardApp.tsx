@@ -3,6 +3,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   ArrowUpRight,
   BookOpen,
   Boxes,
@@ -31,6 +33,7 @@ import {
   Settings,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   ShoppingBag,
   Store,
   Sun,
@@ -86,6 +89,11 @@ function formatBytes(bytes: number): string {
     i += 1;
   }
   return `${n >= 100 ? Math.round(n) : n.toFixed(1)} ${units[i]}`;
+}
+
+function formatSpeed(bytesPerSec: number): string {
+  if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return "0 B/s";
+  return `${formatBytes(bytesPerSec)}/s`;
 }
 
 function formatUptime(sec: number): string {
@@ -323,6 +331,7 @@ export function DashboardApp({
   const dockerMod = data?.infra.docker;
   const updaterMod = data?.infra.updater;
   const semaphoreMod = data?.infra.semaphore;
+  const vpnMod = data?.infra.vpn;
 
   const updaterStacks = updaterMod?.data?.stacks || [];
   function findStackForName(name: string): UpdaterStack | null {
@@ -2159,6 +2168,264 @@ export function DashboardApp({
                     )}
                   </article>
                 </div>
+
+                {/* --- Downloads & VPN (Mullvad Gluetun + qBittorrent) Card --- */}
+                {data.settings.vpnEnabled && (() => {
+                  const vpnData = vpnMod?.data?.vpn || null;
+                  const qbitData = vpnMod?.data?.qbit || null;
+                  const exitLoc = vpnData
+                    ? [vpnData.city, vpnData.country].filter(Boolean).join(", ")
+                    : "";
+                  const vpnConnected = Boolean(vpnData?.connected);
+
+                  return (
+                    <article className="card ops-card">
+                      <div className="card-head">
+                        <div className="card-title-group">
+                          <div className={`app-badge ${vpnConnected ? "ok" : "infra"}`}>
+                            <ShieldCheck size={17} />
+                          </div>
+                          <div style={{ minWidth: 0 }}>
+                            <h3 className="card-title">Downloads &amp; VPN</h3>
+                            <div className="card-sub mono">
+                              {vpnConnected
+                                ? `Mullvad WireGuard${exitLoc ? ` · ${exitLoc}` : ""}`
+                                : `Gluetun + qBittorrent · ${getHostnameLabel(data.settings.qbitPublicUrl || "https://qbit.home.arpa")}`}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="card-head-actions">
+                          {vpnData ? (
+                            <span
+                              className={`pill ${vpnConnected ? "pill-ok" : "pill-danger"}`}
+                            >
+                              {vpnConnected ? "Mullvad Protected" : "VPN Disconnected"}
+                            </span>
+                          ) : null}
+                          <a
+                            href={data.settings.qbitPublicUrl || "https://qbit.home.arpa"}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="card-open-link"
+                          >
+                            qBittorrent <ArrowUpRight size={13} />
+                          </a>
+                        </div>
+                      </div>
+
+                      {vpnMod?.state === "ok" && vpnData && qbitData ? (
+                        <div className="ops-grid">
+                          {/* Left Column: Live Mullvad WireGuard Confirmation */}
+                          <div className="ops-col">
+                            <div className="ops-subhead">
+                              <span>Mullvad WireGuard Tunnel</span>
+                              <span className="mono">
+                                {vpnConnected ? "Kill-switch ON" : vpnData.status || "Offline"}
+                              </span>
+                            </div>
+
+                            {vpnConnected ? (
+                              <>
+                                <div className="stat-strip">
+                                  <div className="stat-tile">
+                                    <div className="stat-tile-label">Exit Location</div>
+                                    <div className="stat-tile-value" style={{ fontSize: 15 }}>
+                                      {exitLoc || "Connected"}
+                                    </div>
+                                  </div>
+                                  <div className="stat-tile">
+                                    <div className="stat-tile-label">Public Exit IP</div>
+                                    <div className="stat-tile-value mono" style={{ fontSize: 14 }}>
+                                      {vpnData.publicIp || "—"}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="topo-kv-list mono">
+                                  <div className="topo-kv">
+                                    <span>Tunnel Status</span>
+                                    <strong style={{ color: "var(--status-ok)" }}>
+                                      {vpnData.status || "running"} · verified
+                                    </strong>
+                                  </div>
+                                  {vpnData.organization && (
+                                    <div className="topo-kv">
+                                      <span>Exit Provider</span>
+                                      <strong title={vpnData.organization}>
+                                        {vpnData.organization}
+                                      </strong>
+                                    </div>
+                                  )}
+                                  <div className="topo-kv">
+                                    <span>DNS Leak Protection</span>
+                                    <strong>DoT (encrypted)</strong>
+                                  </div>
+                                </div>
+                              </>
+                            ) : (
+                              <div className="module-notice error">
+                                <div className="module-notice-title">
+                                  Mullvad tunnel not confirmed
+                                </div>
+                                <div className="module-notice-desc">
+                                  {vpnData.error ||
+                                    "Gluetun did not report an active exit IP. Check docker logs gluetun."}
+                                </div>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  onClick={() => openSettings("infra")}
+                                >
+                                  Check Gluetun Settings
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Right Column: qBittorrent Speeds & Active Queue */}
+                          <div className="ops-col">
+                            <div className="ops-subhead">
+                              <span>qBittorrent Activity</span>
+                              {qbitData.connected && (
+                                <span className="mono">
+                                  {qbitData.downloadingCount} DL · {qbitData.seedingCount} seed · {qbitData.totalCount} total
+                                </span>
+                              )}
+                            </div>
+
+                            {qbitData.connected ? (
+                              <>
+                                <div className="stat-strip-3">
+                                  <div className="stat-tile">
+                                    <div className="stat-tile-label">Download</div>
+                                    <div
+                                      className="stat-tile-value mono"
+                                      style={{
+                                        fontSize: 14,
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: 4,
+                                      }}
+                                    >
+                                      <ArrowDown
+                                        size={13}
+                                        style={{ color: "var(--accent-primary)" }}
+                                      />
+                                      {formatSpeed(qbitData.dlSpeedBytes)}
+                                    </div>
+                                  </div>
+                                  <div className="stat-tile">
+                                    <div className="stat-tile-label">Upload</div>
+                                    <div
+                                      className="stat-tile-value mono"
+                                      style={{
+                                        fontSize: 14,
+                                        display: "inline-flex",
+                                        alignItems: "center",
+                                        gap: 4,
+                                      }}
+                                    >
+                                      <ArrowUp
+                                        size={13}
+                                        style={{ color: "var(--status-ok)" }}
+                                      />
+                                      {formatSpeed(qbitData.upSpeedBytes)}
+                                    </div>
+                                  </div>
+                                  <div className="stat-tile">
+                                    <div className="stat-tile-label">Active</div>
+                                    <div className="stat-tile-value">
+                                      {qbitData.activeCount}/{qbitData.totalCount}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                {qbitData.torrents.length > 0 ? (
+                                  <div className="ops-list">
+                                    {qbitData.torrents.slice(0, 5).map((t) => (
+                                      <div key={t.hash} className="ops-row" style={{ flexDirection: "column", alignItems: "stretch", gap: 5 }}>
+                                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                                          <div className="mini-row-title" style={{ flex: 1 }} title={t.name}>
+                                            {t.name}
+                                          </div>
+                                          <span className="mini-row-right mono">
+                                            {t.progress}%{t.dlspeed > 0 ? ` · ${formatSpeed(t.dlspeed)}` : ""}
+                                          </span>
+                                        </div>
+                                        <div className="meter-track" style={{ height: 4 }}>
+                                          <div
+                                            className={`meter-fill ${t.progress >= 100 ? "ok" : ""}`}
+                                            style={{ width: `${Math.max(2, t.progress)}%` }}
+                                          />
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <div className="module-notice">
+                                    <div className="module-notice-title">Queue is idle</div>
+                                    <div className="module-notice-desc">
+                                      No torrents in qBittorrent right now. All traffic is routed through Mullvad.
+                                    </div>
+                                  </div>
+                                )}
+                              </>
+                            ) : qbitData.error ? (
+                              <div className="module-notice error">
+                                <div className="module-notice-title">qBittorrent API error</div>
+                                <div className="module-notice-desc">{qbitData.error}</div>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  onClick={() => openSettings("infra")}
+                                >
+                                  Configure qBittorrent
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="module-notice">
+                                <div className="module-notice-title">
+                                  Connect qBittorrent speeds &amp; queue
+                                </div>
+                                <div className="module-notice-desc">
+                                  Add your qBittorrent WebUI password in Settings → Infrastructure to monitor live download speeds and active transfers here.
+                                </div>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  onClick={() => openSettings("infra")}
+                                >
+                                  Add qBittorrent Login
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div
+                          className={`module-notice ${vpnMod?.state === "error" ? "error" : ""}`}
+                        >
+                          <div className="module-notice-title">
+                            {vpnMod?.state === "unconfigured"
+                              ? "Downloads & VPN not configured"
+                              : "Unable to reach Gluetun VPN"}
+                          </div>
+                          <div className="module-notice-desc">
+                            {vpnMod?.error ||
+                              "Ensure gluetun is running on the shared proxy network (http://gluetun:8000) to confirm live Mullvad VPN protection."}
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => openSettings("infra")}
+                          >
+                            Configure Downloads &amp; VPN
+                          </button>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })()}
 
                 {/* --- Security & Ops (Semaphore UI + Trivy CVE Scan) Card --- */}
                 <article className="card ops-card">

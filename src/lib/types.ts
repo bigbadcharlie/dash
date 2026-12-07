@@ -89,6 +89,18 @@ export interface DashPublicSettings {
   semaphoreTokenSource: "settings" | "env" | "none";
   semaphoreTokenPreview: string | null;
 
+  // Downloads & VPN (Gluetun Mullvad + qBittorrent)
+  vpnEnabled: boolean;
+  gluetunUrl: string;
+  gluetunApiKeyConfigured: boolean;
+  gluetunApiKeySource: "settings" | "env" | "none";
+  gluetunApiKeyPreview: string | null;
+  qbitUrl: string;
+  qbitPublicUrl: string;
+  qbitUsername: string;
+  qbitPasswordConfigured: boolean;
+  qbitPasswordSource: "settings" | "env" | "none";
+
   // Production Webstore (Untitled Merchant on Firebase)
   merchantEnabled: boolean;
   merchantName: string;
@@ -116,6 +128,8 @@ export interface ResolvedDashConfig extends DashPublicSettings {
   adguardPassword: string | null;
   updaterToken: string | null;
   semaphoreToken: string | null;
+  gluetunApiKey: string | null;
+  qbitPassword: string | null;
   merchantGithubToken: string | null;
   merchantSummaryToken: string | null;
 }
@@ -321,6 +335,7 @@ export interface AttentionItem {
     | "adguard"
     | "docker"
     | "semaphore"
+    | "vpn"
     | "merchant";
   sourceLabel: string;
   title: string;
@@ -478,6 +493,44 @@ export interface MerchantSummary {
   liveStatsError: string | null;
 }
 
+export interface TorrentQueueItem {
+  hash: string;
+  name: string;
+  state: string;
+  progress: number;
+  dlspeed: number;
+  upspeed: number;
+  eta: number;
+  size: number;
+}
+
+export interface DownloadsVpnSummary {
+  vpn: {
+    configured: boolean;
+    connected: boolean;
+    status: string | null;
+    publicIp: string | null;
+    country: string | null;
+    region: string | null;
+    city: string | null;
+    organization: string | null;
+    error: string | null;
+  };
+  qbit: {
+    configured: boolean;
+    connected: boolean;
+    dlSpeedBytes: number;
+    upSpeedBytes: number;
+    activeCount: number;
+    downloadingCount: number;
+    seedingCount: number;
+    pausedCount: number;
+    totalCount: number;
+    torrents: TorrentQueueItem[];
+    error: string | null;
+  };
+}
+
 export interface DashboardPayload {
   generatedAt: string;
   fromCache: boolean;
@@ -495,6 +548,7 @@ export interface DashboardPayload {
     docker: ModuleResult<DockerSummary>;
     updater: ModuleResult<UpdaterSummary>;
     semaphore: ModuleResult<SemaphoreSummary>;
+    vpn: ModuleResult<DownloadsVpnSummary>;
     caddy: CaddyTopologySummary | null;
   };
   services: ServiceLinkWithStatus[];

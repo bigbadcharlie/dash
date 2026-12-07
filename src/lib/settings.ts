@@ -48,6 +48,12 @@ const DEFAULTS = {
   semaphoreProjectId: "",
   semaphoreEnabled: true,
 
+  vpnEnabled: true,
+  gluetunUrl: "http://gluetun:8000",
+  qbitUrl: "http://gluetun:8080",
+  qbitPublicUrl: "https://qbit.home.arpa",
+  qbitUsername: "admin",
+
   merchantEnabled: true,
   merchantName: "Untitled Merchant",
   merchantStoreUrl: "",
@@ -165,6 +171,8 @@ export function getResolvedConfig(): ResolvedDashConfig {
   const agPass = resolveSecret(map, "adguard_password", "ADGUARD_PASSWORD");
   const updTok = resolveSecret(map, "updater_token", "UPDATER_TOKEN");
   const semTok = resolveSecret(map, "semaphore_token", "SEMAPHORE_API_TOKEN");
+  const gluetunKey = resolveSecret(map, "gluetun_api_key", "GLUETUN_API_KEY");
+  const qbitPass = resolveSecret(map, "qbit_password", "QBIT_PASSWORD");
   const merchGhTok = resolveSecret(map, "merchant_github_token", "MERCHANT_GITHUB_TOKEN");
   const merchSumTok = resolveSecret(map, "merchant_summary_token", "MERCHANT_SUMMARY_TOKEN");
 
@@ -230,6 +238,19 @@ export function getResolvedConfig(): ResolvedDashConfig {
     semaphoreTokenSource: semTok.source,
     semaphoreTokenPreview: semTok.value ? maskSecret(semTok.value) : null,
 
+    vpnEnabled: resolveBool(map, "vpn_enabled", null, DEFAULTS.vpnEnabled),
+    gluetunUrl: resolveString(map, "gluetun_url", "GLUETUN_URL", DEFAULTS.gluetunUrl),
+    gluetunApiKey: gluetunKey.value,
+    gluetunApiKeyConfigured: Boolean(gluetunKey.value),
+    gluetunApiKeySource: gluetunKey.source,
+    gluetunApiKeyPreview: gluetunKey.value ? maskSecret(gluetunKey.value) : null,
+    qbitUrl: resolveString(map, "qbit_url", "QBIT_URL", DEFAULTS.qbitUrl),
+    qbitPublicUrl: resolveString(map, "qbit_public_url", "QBIT_PUBLIC_URL", DEFAULTS.qbitPublicUrl),
+    qbitUsername: resolveString(map, "qbit_username", "QBIT_USERNAME", DEFAULTS.qbitUsername),
+    qbitPassword: qbitPass.value,
+    qbitPasswordConfigured: Boolean(qbitPass.value),
+    qbitPasswordSource: qbitPass.source,
+
     merchantEnabled: resolveBool(map, "merchant_enabled", null, DEFAULTS.merchantEnabled),
     merchantName: resolveString(map, "merchant_name", "MERCHANT_NAME", DEFAULTS.merchantName) || DEFAULTS.merchantName,
     merchantStoreUrl: resolveString(map, "merchant_store_url", "MERCHANT_STORE_URL", DEFAULTS.merchantStoreUrl),
@@ -261,6 +282,8 @@ export function getPublicSettings(): DashPublicSettings {
     adguardPassword: _ap,
     updaterToken: _ut,
     semaphoreToken: _st,
+    gluetunApiKey: _gk,
+    qbitPassword: _qp,
     merchantGithubToken: _mgt,
     merchantSummaryToken: _mst,
     ...pub
@@ -270,6 +293,8 @@ export function getPublicSettings(): DashPublicSettings {
   void _ap;
   void _ut;
   void _st;
+  void _gk;
+  void _qp;
   void _mgt;
   void _mst;
   return pub;
@@ -296,6 +321,10 @@ export function updateSettings(payload: Record<string, unknown>): DashPublicSett
     ["semaphoreUrl", "semaphore_url"],
     ["semaphorePublicUrl", "semaphore_public_url"],
     ["semaphoreProjectId", "semaphore_project_id"],
+    ["gluetunUrl", "gluetun_url"],
+    ["qbitUrl", "qbit_url"],
+    ["qbitPublicUrl", "qbit_public_url"],
+    ["qbitUsername", "qbit_username"],
     ["merchantName", "merchant_name"],
     ["merchantStoreUrl", "merchant_store_url"],
     ["merchantAppUrl", "merchant_app_url"],
@@ -321,6 +350,7 @@ export function updateSettings(payload: Record<string, unknown>): DashPublicSett
     ["dockerEnabled", "docker_enabled"],
     ["updaterEnabled", "updater_enabled"],
     ["semaphoreEnabled", "semaphore_enabled"],
+    ["vpnEnabled", "vpn_enabled"],
     ["merchantEnabled", "merchant_enabled"],
   ];
   for (const [field, dbKey] of boolMap) {
@@ -349,6 +379,8 @@ export function updateSettings(payload: Record<string, unknown>): DashPublicSett
     ["adguardPassword", "clearAdguardPassword", "adguard_password"],
     ["updaterToken", "clearUpdaterToken", "updater_token"],
     ["semaphoreToken", "clearSemaphoreToken", "semaphore_token"],
+    ["gluetunApiKey", "clearGluetunApiKey", "gluetun_api_key"],
+    ["qbitPassword", "clearQbitPassword", "qbit_password"],
     ["merchantGithubToken", "clearMerchantGithubToken", "merchant_github_token"],
     ["merchantSummaryToken", "clearMerchantSummaryToken", "merchant_summary_token"],
   ];

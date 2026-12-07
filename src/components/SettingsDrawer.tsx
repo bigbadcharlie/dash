@@ -28,6 +28,7 @@ type TestTarget =
   | "docker"
   | "updater"
   | "semaphore"
+  | "vpn"
   | "merchant"
   | "merchant_summary";
 
@@ -153,6 +154,16 @@ export function SettingsDrawer({
   const [semaphoreTokenInput, setSemaphoreTokenInput] = useState("");
   const [clearSemaphoreToken, setClearSemaphoreToken] = useState(false);
 
+  const [vpnEnabled, setVpnEnabled] = useState(settings.vpnEnabled);
+  const [gluetunUrl, setGluetunUrl] = useState(settings.gluetunUrl);
+  const [gluetunApiKeyInput, setGluetunApiKeyInput] = useState("");
+  const [clearGluetunApiKey, setClearGluetunApiKey] = useState(false);
+  const [qbitUrl, setQbitUrl] = useState(settings.qbitUrl);
+  const [qbitPublicUrl, setQbitPublicUrl] = useState(settings.qbitPublicUrl);
+  const [qbitUsername, setQbitUsername] = useState(settings.qbitUsername);
+  const [qbitPasswordInput, setQbitPasswordInput] = useState("");
+  const [clearQbitPassword, setClearQbitPassword] = useState(false);
+
   const [merchantEnabled, setMerchantEnabled] = useState(
     settings.merchantEnabled
   );
@@ -260,6 +271,16 @@ export function SettingsDrawer({
     setSemaphoreTokenInput("");
     setClearSemaphoreToken(false);
 
+    setVpnEnabled(settings.vpnEnabled);
+    setGluetunUrl(settings.gluetunUrl);
+    setGluetunApiKeyInput("");
+    setClearGluetunApiKey(false);
+    setQbitUrl(settings.qbitUrl);
+    setQbitPublicUrl(settings.qbitPublicUrl);
+    setQbitUsername(settings.qbitUsername);
+    setQbitPasswordInput("");
+    setClearQbitPassword(false);
+
     setMerchantEnabled(settings.merchantEnabled);
     setMerchantName(settings.merchantName);
     setMerchantStoreUrl(settings.merchantStoreUrl);
@@ -335,6 +356,11 @@ export function SettingsDrawer({
             semaphoreUrl,
             semaphoreProjectId,
             semaphoreToken: semaphoreTokenInput || undefined,
+            gluetunUrl,
+            gluetunApiKey: gluetunApiKeyInput || undefined,
+            qbitUrl,
+            qbitUsername,
+            qbitPassword: qbitPasswordInput || undefined,
             merchantName,
             merchantStoreUrl,
             merchantAppUrl,
@@ -410,6 +436,15 @@ export function SettingsDrawer({
           semaphoreEnabled,
           semaphoreToken: semaphoreTokenInput,
           clearSemaphoreToken,
+          vpnEnabled,
+          gluetunUrl,
+          gluetunApiKey: gluetunApiKeyInput,
+          clearGluetunApiKey,
+          qbitUrl,
+          qbitPublicUrl,
+          qbitUsername,
+          qbitPassword: qbitPasswordInput,
+          clearQbitPassword,
           merchantEnabled,
           merchantName,
           merchantStoreUrl,
@@ -1290,6 +1325,141 @@ export function SettingsDrawer({
                   Create a token in Semaphore UI under <strong>Account → API Tokens</strong>. Trivy CVE totals load automatically from the Host Updater&apos;s <code>/trivy</code> endpoint.
                 </span>
                 {renderTestBanner("semaphore")}
+              </div>
+
+              <div className="config-group">
+                <div className="config-group-head">
+                  <h3 className="config-group-title">
+                    Downloads &amp; VPN (Mullvad Gluetun + qBittorrent)
+                  </h3>
+                  {renderTestButton("vpn")}
+                </div>
+                <label className="toggle-row">
+                  <span>Show Mullvad VPN confirmation &amp; qBittorrent card</span>
+                  <input
+                    type="checkbox"
+                    checked={vpnEnabled}
+                    onChange={(e) => setVpnEnabled(e.target.checked)}
+                  />
+                </label>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-gluetun-url">
+                      Gluetun Control URL (Docker DNS)
+                    </label>
+                    <input
+                      id="cfg-gluetun-url"
+                      className="input mono"
+                      value={gluetunUrl}
+                      onChange={(e) => setGluetunUrl(e.target.value)}
+                      placeholder="http://gluetun:8000"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-gluetun-key">
+                      Gluetun API Key (optional)
+                    </label>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <input
+                        id="cfg-gluetun-key"
+                        type="password"
+                        className="input mono"
+                        value={gluetunApiKeyInput}
+                        onChange={(e) => {
+                          setGluetunApiKeyInput(e.target.value);
+                          setClearGluetunApiKey(false);
+                        }}
+                        placeholder={
+                          settings.gluetunApiKeyConfigured && !clearGluetunApiKey
+                            ? `Saved (${settings.gluetunApiKeyPreview})`
+                            : "Only needed if auth/config.toml is set"
+                        }
+                      />
+                      {settings.gluetunApiKeyConfigured && !clearGluetunApiKey && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger-text"
+                          onClick={() => {
+                            setClearGluetunApiKey(true);
+                            setGluetunApiKeyInput("");
+                          }}
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-qbit-url">qBittorrent Internal URL</label>
+                    <input
+                      id="cfg-qbit-url"
+                      className="input mono"
+                      value={qbitUrl}
+                      onChange={(e) => setQbitUrl(e.target.value)}
+                      placeholder="http://gluetun:8080"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-qbit-pub">qBittorrent Browser URL</label>
+                    <input
+                      id="cfg-qbit-pub"
+                      className="input mono"
+                      value={qbitPublicUrl}
+                      onChange={(e) => setQbitPublicUrl(e.target.value)}
+                      placeholder="https://qbit.home.arpa"
+                    />
+                  </div>
+                </div>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-qbit-user">qBittorrent Username</label>
+                    <input
+                      id="cfg-qbit-user"
+                      className="input"
+                      value={qbitUsername}
+                      onChange={(e) => setQbitUsername(e.target.value)}
+                      placeholder="admin"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-qbit-pass">qBittorrent Password</label>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <input
+                        id="cfg-qbit-pass"
+                        type="password"
+                        className="input"
+                        value={qbitPasswordInput}
+                        onChange={(e) => {
+                          setQbitPasswordInput(e.target.value);
+                          setClearQbitPassword(false);
+                        }}
+                        placeholder={
+                          settings.qbitPasswordConfigured && !clearQbitPassword
+                            ? "•••••••• (saved)"
+                            : "Optional — enables live speeds & queue"
+                        }
+                      />
+                      {settings.qbitPasswordConfigured && !clearQbitPassword && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-danger-text"
+                          onClick={() => {
+                            setClearQbitPassword(true);
+                            setQbitPasswordInput("");
+                          }}
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <span className="field-hint">
+                  Queries Gluetun&apos;s control server on the internal <code>proxy</code> network to verify your live Mullvad exit IP &amp; country, plus optional qBittorrent transfer speeds and active queue.
+                </span>
+                {renderTestBanner("vpn")}
               </div>
             </>
           )}

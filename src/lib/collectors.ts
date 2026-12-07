@@ -1,4 +1,4 @@
-import { probeHttpUrl, requestJson, trimTrailingSlash } from "./http";
+import { probeHttpUrl, requestJson, requestText, trimTrailingSlash } from "./http";
 import {
   getPublicSettings,
   getResolvedConfig,
@@ -12,6 +12,7 @@ import type {
   DashboardPayload,
   DockerContainerItem,
   DockerSummary,
+  DownloadsVpnSummary,
   GarageSummary,
   MerchantChannelStatus,
   MerchantDeployStatus,
@@ -27,6 +28,7 @@ import type {
   SemaphoreTaskRun,
   SemaphoreTemplate,
   ServiceLinkWithStatus,
+  TorrentQueueItem,
   TravelSummary,
   TrivyScanSummary,
   UpdaterSummary,
@@ -605,9 +607,10 @@ function buildAttentionList(params: {
   adguard: ModuleResult<AdGuardSummary>;
   docker: ModuleResult<DockerSummary>;
   semaphore: ModuleResult<SemaphoreSummary>;
+  vpn: ModuleResult<DownloadsVpnSummary>;
   merchant: ModuleResult<MerchantSummary>;
 }): AttentionItem[] {
-  const { config, budget, garage, proxmox, adguard, docker, semaphore, merchant } = params;
+  const { config, budget, garage, proxmox, adguard, docker, semaphore, vpn, merchant } = params;
   const items: AttentionItem[] = [];
 
   // 1. GarageLog overdue / due soon maintenance & compliance
@@ -855,6 +858,21 @@ function buildAttentionList(params: {
         });
       }
     }
+  }
+
+  // 8. Gluetun / Mullvad VPN kill-switch & tunnel alerts
+  if (vpn.state === "ok" && vpn.data && vpn.data.vpn.configured && !vpn.data.vpn.connected) {
+    items.push({
+      id: "vpn-tunnel-down",
+      severity: "critical",
+      source: "vpn",
+      sourceLabel: "Mullvad VPN",
+      title: "Mullvad WireGuard tunnel is disconnected",
+      detail:
+        vpn.data.vpn.error ||
+        `Gluetun status: ${vpn.data.vpn.status || "down"} (kill-switch blocking traffic)`,
+      href: config.qbitPublicUrl || null,
+    });
   }
 
   const order = { critical: 0, warning: 1, info: 2 };
@@ -1443,6 +1461,306 @@ export async function collectMerchant(
   };
 }
 
+interface GluetunPublicIpRaw {
+  public_ip?: string;
+  country?: string;
+  region?: string;
+  city?: string;
+  organization?: string;
+}
+
+interface GluetunStatusRaw {
+  status?: string;
+}
+
+interface QbitTransferInfoRaw {
+  dl_info_speed?: number;
+  up_info_speed?: number;
+}
+
+interface QbitTorrentRaw {
+  hash?: string;
+  name?: string;
+  state?: string;
+  progress?: number;
+  dlspeed?: number;
+  upspeed?: number;
+  eta?: number;
+  size?: number;
+}
+
+function extractSidCookie(setCookie: string | string[] | undefined): string | null {
+  if (!setCookie) return null;
+  const list = Array.isArray(setCookie) ? setCookie : [setCookie];
+  for (const entry of list) {
+    const match = entry.match(/\bSID=([^;]+)/);
+    if (match) return `SID=${match[1]}`;
+  }
+  return null;
+}
+
+export async function collectDownloadsVpn(
+  config: ResolvedDashConfig
+): Promise<ModuleResult<DownloadsVpnSummary>> {
+  const fetchedAt = new Date().toISOString();
+
+  if (!config.vpnEnabled) {
+    return {
+      state: "unconfigured",
+      data: null,
+      error: "Downloads & VPN monitoring is disabled in Settings.",
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+
+  const gluetunBase = trimTrailingSlash(config.gluetunUrl);
+  const qbitBase = trimTrailingSlash(config.qbitUrl);
+
+  if (!gluetunBase && !qbitBase) {
+    return {
+      state: "unconfigured",
+      data: null,
+      error:
+        "Configure Gluetun (http://gluetun:8000) and/or qBittorrent in Settings → Infrastructure.",
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+
+  const started = Date.now();
+
+  // 1. Fetch Gluetun live Mullvad VPN status & public exit IP
+  const vpn: DownloadsVpnSummary["vpn"] = {
+    configured: Boolean(gluetunBase),
+    connected: false,
+    status: null,
+    publicIp: null,
+    country: null,
+    region: null,
+    city: null,
+    organization: null,
+    error: null,
+  };
+
+  if (gluetunBase) {
+    const gHeaders: Record<string, string> = {};
+    if (config.gluetunApiKey?.trim()) {
+      gHeaders["X-API-Key"] = config.gluetunApiKey.trim();
+    }
+    try {
+      const [ipRes, statusRes] = await Promise.all([
+        requestJson<GluetunPublicIpRaw>(`${gluetunBase}/v1/publicip/ip`, {
+          headers: gHeaders,
+          timeoutMs: 4000,
+        }),
+        requestJson<GluetunStatusRaw>(`${gluetunBase}/v1/vpn/status`, {
+          headers: gHeaders,
+          timeoutMs: 3500,
+        }).catch(() =>
+          requestJson<GluetunStatusRaw>(`${gluetunBase}/v1/openvpn/status`, {
+            headers: gHeaders,
+            timeoutMs: 3500,
+          }).catch(() => null)
+        ),
+      ]);
+
+      const ipData = ipRes.data || {};
+      const statusStr = statusRes?.data?.status?.trim() || null;
+      const publicIp = ipData.public_ip?.trim() || null;
+
+      vpn.status = statusStr;
+      vpn.publicIp = publicIp;
+      vpn.country = ipData.country?.trim() || null;
+      vpn.region = ipData.region?.trim() || null;
+      vpn.city = ipData.city?.trim() || null;
+      vpn.organization = ipData.organization?.trim() || null;
+      vpn.connected =
+        Boolean(publicIp) &&
+        (statusStr === null || statusStr.toLowerCase() === "running");
+
+      if (!vpn.connected && !vpn.error) {
+        vpn.error = statusStr
+          ? `Tunnel status: ${statusStr}`
+          : "No VPN exit IP reported by Gluetun";
+      }
+    } catch (err) {
+      const msg = errMsg(err);
+      vpn.error = msg.includes("401")
+        ? "Gluetun control server returned 401 — add a Gluetun API Key in Settings → Infrastructure."
+        : msg;
+    }
+  }
+
+  // 2. Fetch qBittorrent transfer speeds & active torrent queue
+  const qbit: DownloadsVpnSummary["qbit"] = {
+    configured: Boolean(qbitBase && config.qbitPassword),
+    connected: false,
+    dlSpeedBytes: 0,
+    upSpeedBytes: 0,
+    activeCount: 0,
+    downloadingCount: 0,
+    seedingCount: 0,
+    pausedCount: 0,
+    totalCount: 0,
+    torrents: [],
+    error: null,
+  };
+
+  if (qbitBase) {
+    try {
+      let cookieHeader: string | null = null;
+      if (config.qbitPassword) {
+        const formBody = `username=${encodeURIComponent(
+          config.qbitUsername || "admin"
+        )}&password=${encodeURIComponent(config.qbitPassword)}`;
+        const loginRes = await requestText(`${qbitBase}/api/v2/auth/login`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+            Referer: qbitBase,
+            Origin: qbitBase,
+          },
+          body: formBody,
+          timeoutMs: 4000,
+        });
+        if (loginRes.status >= 200 && loginRes.status < 300) {
+          cookieHeader = extractSidCookie(loginRes.headers["set-cookie"]);
+          if (!cookieHeader && loginRes.body.trim().toLowerCase().includes("fail")) {
+            throw new Error("Invalid qBittorrent username or password.");
+          }
+        } else if (loginRes.status === 403) {
+          throw new Error("qBittorrent login rejected (403 — check credentials or ban limit).");
+        } else {
+          throw new Error(`qBittorrent auth returned HTTP ${loginRes.status}`);
+        }
+      }
+
+      const qHeaders: Record<string, string> = {
+        Referer: qbitBase,
+      };
+      if (cookieHeader) {
+        qHeaders.Cookie = cookieHeader;
+      }
+
+      const [transferRes, torrentsRes] = await Promise.all([
+        requestJson<QbitTransferInfoRaw>(`${qbitBase}/api/v2/transfer/info`, {
+          headers: qHeaders,
+          timeoutMs: 4000,
+        }),
+        requestJson<QbitTorrentRaw[]>(
+          `${qbitBase}/api/v2/torrents/info?sort=added_on&reverse=true`,
+          {
+            headers: qHeaders,
+            timeoutMs: 4500,
+          }
+        ).catch(() => ({ data: [] as QbitTorrentRaw[] })),
+      ]);
+
+      const rawTorrents = Array.isArray(torrentsRes.data) ? torrentsRes.data : [];
+      let downloadingCount = 0;
+      let seedingCount = 0;
+      let pausedCount = 0;
+      let activeCount = 0;
+
+      const parsed: TorrentQueueItem[] = rawTorrents.map((t, idx) => {
+        const st = (t.state || "unknown").trim();
+        const stLower = st.toLowerCase();
+        const dlspeed = Number(t.dlspeed) || 0;
+        const upspeed = Number(t.upspeed) || 0;
+        const progress = Math.max(
+          0,
+          Math.min(100, Math.round((Number(t.progress) || 0) * 1000) / 10)
+        );
+
+        if (stLower.includes("paused") || stLower.includes("stopped")) {
+          pausedCount += 1;
+        } else if (
+          stLower === "downloading" ||
+          stLower === "metadl" ||
+          stLower === "forceddl" ||
+          stLower === "stalleddl" ||
+          stLower === "queueddl" ||
+          stLower === "allocating" ||
+          stLower === "checkingdl"
+        ) {
+          downloadingCount += 1;
+        } else if (
+          stLower === "uploading" ||
+          stLower === "stalledup" ||
+          stLower === "forcedup" ||
+          stLower === "queuedup" ||
+          stLower === "checkingup"
+        ) {
+          seedingCount += 1;
+        }
+
+        if (dlspeed > 0 || upspeed > 0 || stLower === "downloading" || stLower === "uploading") {
+          activeCount += 1;
+        }
+
+        return {
+          hash: t.hash || `torrent-${idx}`,
+          name: t.name || "Untitled torrent",
+          state: st,
+          progress,
+          dlspeed,
+          upspeed,
+          eta: Number(t.eta) || 0,
+          size: Number(t.size) || 0,
+        };
+      });
+
+      // Surface active/downloading items first, then most recently added
+      parsed.sort((a, b) => {
+        const aBusy = a.dlspeed > 0 || a.progress < 100 ? 1 : 0;
+        const bBusy = b.dlspeed > 0 || b.progress < 100 ? 1 : 0;
+        if (aBusy !== bBusy) return bBusy - aBusy;
+        return b.dlspeed - a.dlspeed;
+      });
+
+      qbit.configured = true;
+      qbit.connected = true;
+      qbit.dlSpeedBytes = Number(transferRes.data?.dl_info_speed) || 0;
+      qbit.upSpeedBytes = Number(transferRes.data?.up_info_speed) || 0;
+      qbit.activeCount = activeCount;
+      qbit.downloadingCount = downloadingCount;
+      qbit.seedingCount = seedingCount;
+      qbit.pausedCount = pausedCount;
+      qbit.totalCount = rawTorrents.length;
+      qbit.torrents = parsed.slice(0, 6);
+    } catch (err) {
+      const msg = errMsg(err);
+      // If user hasn't added a qBittorrent password yet and qBit returns 403, treat as unconfigured rather than error
+      if (!config.qbitPassword && (msg.includes("403") || msg.includes("401"))) {
+        qbit.configured = false;
+        qbit.error = null;
+      } else {
+        qbit.error = msg;
+      }
+    }
+  }
+
+  const anyReachable = vpn.connected || Boolean(vpn.status) || qbit.connected;
+  if (!anyReachable && vpn.error && (!qbit.configured || qbit.error)) {
+    return {
+      state: "error",
+      data: { vpn, qbit },
+      error: vpn.error || qbit.error || "Unable to reach Gluetun or qBittorrent.",
+      latencyMs: Date.now() - started,
+      fetchedAt,
+    };
+  }
+
+  return {
+    state: "ok",
+    data: { vpn, qbit },
+    error: null,
+    latencyMs: Date.now() - started,
+    fetchedAt,
+  };
+}
+
 export async function getDashboardData(forceRefresh = false): Promise<DashboardPayload> {
   const now = Date.now();
   if (
@@ -1466,6 +1784,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     docker,
     updater,
     semaphore,
+    vpn,
     caddy,
     services,
   ] = await Promise.all([
@@ -1478,6 +1797,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     collectDocker(config),
     collectUpdater(config),
     collectSemaphore(config),
+    collectDownloadsVpn(config),
     fetchCaddyTopology(config),
     checkServiceLinks(),
   ]);
@@ -1490,6 +1810,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     adguard,
     docker,
     semaphore,
+    vpn,
     merchant,
   });
 
@@ -1500,7 +1821,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     attention,
     apps: { budget, garage, travel },
     merchant,
-    infra: { proxmox, adguard, docker, updater, semaphore, caddy },
+    infra: { proxmox, adguard, docker, updater, semaphore, vpn, caddy },
     services,
   };
 

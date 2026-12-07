@@ -3,6 +3,7 @@ import {
   collectAdGuard,
   collectBudget,
   collectDocker,
+  collectDownloadsVpn,
   collectGarage,
   collectMerchant,
   collectProxmox,
@@ -25,6 +26,7 @@ type TestTarget =
   | "docker"
   | "updater"
   | "semaphore"
+  | "vpn"
   | "merchant"
   | "merchant_summary";
 
@@ -49,6 +51,11 @@ interface TestRequestBody {
     semaphoreUrl?: string;
     semaphoreProjectId?: string;
     semaphoreToken?: string;
+    gluetunUrl?: string;
+    gluetunApiKey?: string;
+    qbitUrl?: string;
+    qbitUsername?: string;
+    qbitPassword?: string;
     merchantName?: string;
     merchantStoreUrl?: string;
     merchantAppUrl?: string;
@@ -107,6 +114,16 @@ export async function POST(req: NextRequest) {
         ? ov.semaphoreToken.trim()
         : base.semaphoreToken,
       semaphoreEnabled: true,
+      vpnEnabled: true,
+      gluetunUrl: ov.gluetunUrl?.trim() ?? base.gluetunUrl,
+      gluetunApiKey: ov.gluetunApiKey?.trim()
+        ? ov.gluetunApiKey.trim()
+        : base.gluetunApiKey,
+      qbitUrl: ov.qbitUrl?.trim() ?? base.qbitUrl,
+      qbitUsername: ov.qbitUsername?.trim() ?? base.qbitUsername,
+      qbitPassword: ov.qbitPassword?.trim()
+        ? ov.qbitPassword.trim()
+        : base.qbitPassword,
       merchantEnabled: true,
       merchantName: ov.merchantName?.trim() || base.merchantName,
       merchantStoreUrl: ov.merchantStoreUrl?.trim() ?? base.merchantStoreUrl,
@@ -235,6 +252,45 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           ok: false,
           message: res.error || "Unable to reach Semaphore UI.",
+        });
+      }
+      case "vpn": {
+        const res = await collectDownloadsVpn(merged);
+        if (res.data) {
+          const parts: string[] = [];
+          let ok = true;
+          const v = res.data.vpn;
+          const q = res.data.qbit;
+          if (v.configured) {
+            if (v.connected) {
+              const loc = [v.city, v.country].filter(Boolean).join(", ");
+              parts.push(
+                `Mullvad OK${loc ? ` (${loc}` : ""}${v.publicIp ? `${loc ? " · " : " ("}${v.publicIp})` : loc ? ")" : ""}`
+              );
+            } else {
+              ok = false;
+              parts.push(`Gluetun VPN error (${v.error || v.status || "disconnected"})`);
+            }
+          }
+          if (q.connected) {
+            parts.push(`qBittorrent OK (${q.totalCount} total, ${q.activeCount} active)`);
+          } else if (q.configured && q.error) {
+            ok = false;
+            parts.push(`qBittorrent error (${q.error})`);
+          } else if (merged.qbitUrl) {
+            parts.push("qBittorrent login not set (optional)");
+          }
+          if (parts.length > 0) {
+            return NextResponse.json({
+              ok,
+              latencyMs: res.latencyMs,
+              message: parts.join(" · "),
+            });
+          }
+        }
+        return NextResponse.json({
+          ok: false,
+          message: res.error || "Unable to reach Gluetun or qBittorrent.",
         });
       }
       case "merchant": {

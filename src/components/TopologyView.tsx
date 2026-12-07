@@ -256,6 +256,10 @@ export function TopologyView({
       : null;
   const updaterStacks = data.infra.updater.data?.stacks || [];
   const caddyLive = data.infra.caddy?.available ? data.infra.caddy : null;
+  const vpnSummary =
+    data.settings.vpnEnabled && data.infra.vpn?.state === "ok"
+      ? data.infra.vpn.data
+      : null;
   const merchant =
     data.settings.merchantEnabled && data.merchant?.state === "ok"
       ? data.merchant.data
@@ -440,6 +444,8 @@ export function TopologyView({
     allContainers,
     "docker-socket-proxy"
   );
+  const gluetunContainer = matchContainerByServiceName(allContainers, "gluetun");
+  const qbitContainer = matchContainerByServiceName(allContainers, "qbittorrent");
 
   const dashNodeId = dashContainer
     ? `container-${dashContainer.id}`
@@ -594,6 +600,26 @@ export function TopologyView({
         kind: "api",
       });
     }
+    if (gluetunContainer && data.settings.vpnEnabled) {
+      apiLinks.push({
+        id: "api-dash-gluetun",
+        from: dashNodeId,
+        fromLabel: dashLabel,
+        to: `container-${gluetunContainer.id}`,
+        toLabel: gluetunContainer.name,
+        endpoint: vpnSummary?.qbit.connected
+          ? "GET :8000/v1/publicip + :8080/api/v2"
+          : "GET :8000/v1/publicip/ip",
+        auth: data.settings.gluetunApiKeyConfigured ? "API Key" : "Internal",
+        status: vpnSummary
+          ? vpnSummary.vpn.connected
+            ? "ok"
+            : "error"
+          : moduleStateToStatus(data.infra.vpn.state),
+        latencyMs: data.infra.vpn.latencyMs,
+        kind: "api",
+      });
+    }
     if (dockerHostGuest && data.settings.updaterEnabled) {
       apiLinks.push({
         id: "api-dash-updater",
@@ -734,7 +760,12 @@ export function TopologyView({
     if (isCaddyContainer && filter !== "docker") return false;
 
     if (filter === "wan") {
-      return isStepCa || (dashContainer !== null && c.id === dashContainer.id);
+      return (
+        isStepCa ||
+        (dashContainer !== null && c.id === dashContainer.id) ||
+        (gluetunContainer !== null && c.id === gluetunContainer.id) ||
+        (qbitContainer !== null && c.id === qbitContainer.id)
+      );
     }
     if (filter === "https") return hasRoute || isStepCa;
     if (filter === "apis") return apiNodeIds.has(nodeId);
@@ -896,6 +927,30 @@ export function TopologyView({
         to: "internet-wan",
         kind: "vpn",
       });
+    }
+
+    // Outbound Mullvad WireGuard VPN tunnel (qBittorrent -> Gluetun -> Greater Internet)
+    const gluetunVisible =
+      gluetunContainer !== null &&
+      visibleContainers.some((c) => c.id === gluetunContainer.id);
+    if (gluetunContainer && gluetunVisible) {
+      edges.push({
+        id: "vpn-gluetun-wan",
+        from: `container-${gluetunContainer.id}`,
+        to: "internet-upstream",
+        kind: "vpn",
+      });
+      const qbitVisible =
+        qbitContainer !== null &&
+        visibleContainers.some((c) => c.id === qbitContainer.id);
+      if (qbitContainer && qbitVisible) {
+        edges.push({
+          id: "vpn-qbit-gluetun",
+          from: `container-${qbitContainer.id}`,
+          to: `container-${gluetunContainer.id}`,
+          kind: "vpn",
+        });
+      }
     }
   }
 
@@ -1823,6 +1878,7 @@ export function TopologyView({
                           const cRoutes = routesByContainerId.get(c.id) || [];
                           const cve = trivyByContainerId.get(c.id);
                           const isCollector = dashContainer?.id === c.id;
+                          const isGluetun = gluetunContainer?.id === c.id;
                           const dot =
                             c.health === "unhealthy"
                               ? "danger"
@@ -1834,7 +1890,7 @@ export function TopologyView({
                               key={nodeId}
                               ref={registerNode(nodeId)}
                               type="button"
-                              className={`topo-node topo-container-card ${isCollector && apisVisible ? "topo-node-accent" : ""} ${nodeToneClass(nodeId)}`}
+                              className={`topo-node topo-container-card ${isCollector && apisVisible ? "topo-node-accent" : ""} ${isGluetun ? "topo-node-vpn-host" : ""} ${nodeToneClass(nodeId)}`}
                               onClick={() => handleSelect(nodeId)}
                               onMouseEnter={() => setHoveredId(nodeId)}
                               onMouseLeave={() => setHoveredId(null)}
@@ -1844,6 +1900,15 @@ export function TopologyView({
                                 <span className="topo-node-title" style={{ flex: 1 }}>
                                   {c.name}
                                 </span>
+                                {isGluetun && vpnSummary?.vpn.configured && (
+                                  <span
+                                    className={`pill ${vpnSummary.vpn.connected ? "pill-ok" : "pill-danger"} mono`}
+                                  >
+                                    {vpnSummary.vpn.connected
+                                      ? vpnSummary.vpn.city || "Mullvad"
+                                      : "VPN Down"}
+                                  </span>
+                                )}
                                 {showCves &&
                                   cve &&
                                   (cve.critical > 0 ? (
@@ -2857,6 +2922,26 @@ export function TopologyView({
                       <strong>{c.health === "none" ? c.state : c.health}</strong>
                     </div>
                   </div>
+
+                  {((gluetunContainer && c.id === gluetunContainer.id) ||
+                    (qbitContainer && c.id === qbitContainer.id)) &&
+                    vpnSummary?.vpn.configured && (
+                      <div className="topo-cve-box">
+                        <div className="ops-subhead">
+                          <span>Mullvad WireGuard Exit</span>
+                          <span
+                            className={`pill ${vpnSummary.vpn.connected ? "pill-ok" : "pill-danger"}`}
+                          >
+                            {vpnSummary.vpn.connected ? "Protected" : "Disconnected"}
+                          </span>
+                        </div>
+                        <div className="field-hint mono">
+                          {vpnSummary.vpn.connected
+                            ? `${[vpnSummary.vpn.city, vpnSummary.vpn.country].filter(Boolean).join(", ") || "Connected"}${vpnSummary.vpn.publicIp ? ` · ${vpnSummary.vpn.publicIp}` : ""} · Kill-switch ON`
+                            : vpnSummary.vpn.error || "Tunnel not active"}
+                        </div>
+                      </div>
+                    )}
 
                   {cve && (
                     <div className="topo-cve-box">

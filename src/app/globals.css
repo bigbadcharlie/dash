@@ -909,6 +909,10 @@ a {
   background: var(--app-travel);
 }
 
+.meter-fill.ok {
+  background: var(--status-ok);
+}
+
 /* ===== Proxmox Guest & Docker Rows ===== */
 .guest-list,
 .container-list {
