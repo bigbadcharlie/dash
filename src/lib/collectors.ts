@@ -1492,11 +1492,16 @@ interface QbitTorrentRaw {
 function extractSidCookie(setCookie: string | string[] | undefined): string | null {
   if (!setCookie) return null;
   const list = Array.isArray(setCookie) ? setCookie : [setCookie];
+  const pairs: string[] = [];
   for (const entry of list) {
-    const match = entry.match(/\bSID=([^;]+)/);
-    if (match) return `SID=${match[1]}`;
+    const first = entry.split(";")[0]?.trim();
+    if (!first) continue;
+    // Supports classic SID=... and qBittorrent 5.1+ port-scoped QBT_SID_<port>=...
+    if (/^(?:QBT_)?SID(?:_\d+)?=/i.test(first)) {
+      pairs.push(first);
+    }
   }
-  return null;
+  return pairs.length > 0 ? pairs.join("; ") : null;
 }
 
 export async function collectDownloadsVpn(
