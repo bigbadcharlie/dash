@@ -2415,3 +2415,137 @@ a {
     gap: 14px;
   }
 }
+
+/* ===== Topology Greater Internet / WAN & Tailscale VPN Perimeter ===== */
+.app-badge.ok {
+  background: var(--status-ok-bg);
+  color: var(--status-ok);
+}
+
+.topo-wan-band {
+  grid-column: 1 / -1;
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.topo-wan-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.topo-node-vpn {
+  border-left: 3px solid var(--status-ok);
+}
+
+.topo-node-vpn-host {
+  border-left: 3px solid var(--status-ok);
+}
+
+.topo-node-wan {
+  border-left: 3px solid #6366f1;
+}
+
+.topo-node-icon.vpn-icon {
+  background: var(--status-ok-bg);
+  color: var(--status-ok);
+}
+
+.topo-node-icon.wan-icon {
+  background: rgba(99, 102, 241, 0.12);
+  color: #4f46e5;
+}
+
+:root[data-theme="dark"] .topo-node-icon.wan-icon {
+  background: rgba(129, 140, 248, 0.16);
+  color: #a5b4fc;
+}
+
+.topo-perimeter-divider {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 4px 0 2px;
+}
+
+.topo-perimeter-divider::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 1.5px dashed var(--border-strong);
+}
+
+.topo-perimeter-pill {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-strong);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--status-ok);
+}
+
+.topo-edge.kind-vpn {
+  stroke: var(--status-ok);
+  stroke-width: 2.1;
+  stroke-dasharray: 6 4;
+  opacity: 0.78;
+}
+
+.topo-edge.kind-vpn.active {
+  animation: topoFlow 1s linear infinite;
+}
+
+.topo-edge.kind-wan {
+  stroke: #6366f1;
+  stroke-dasharray: 3 4;
+  opacity: 0.56;
+}
+
+:root[data-theme="dark"] .topo-edge.kind-wan {
+  stroke: #818cf8;
+}
+
+.topo-port.kind-vpn {
+  fill: var(--status-ok);
+}
+
+.topo-port.kind-wan {
+  fill: #6366f1;
+}
+
+:root[data-theme="dark"] .topo-port.kind-wan {
+  fill: #818cf8;
+}
+
+.topo-legend-line.kind-vpn {
+  border-top-style: dashed;
+  border-top-color: var(--status-ok);
+}
+
+.topo-legend-line.kind-wan {
+  border-top-style: dotted;
+  border-top-color: #6366f1;
+}
+
+:root[data-theme="dark"] .topo-legend-line.kind-wan {
+  border-top-color: #818cf8;
+}
+
+@media (max-width: 900px) {
+  .topo-wan-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+}

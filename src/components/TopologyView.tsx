@@ -12,6 +12,7 @@ import {
   Flame,
   GitBranch,
   Globe,
+  KeyRound,
   Layers,
   Lock,
   Network,
@@ -23,6 +24,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   ShoppingBag,
+  Smartphone,
   Store,
   Webhook,
   X,
@@ -38,9 +40,18 @@ import type {
 } from "@/lib/types";
 import type { SettingsTab } from "./SettingsDrawer";
 
-type TopoFilter = "all" | "https" | "apis" | "docker" | "issues";
+type TopoFilter = "all" | "wan" | "https" | "apis" | "docker" | "issues";
 type DockerGroupMode = "network" | "stack";
-type EdgeKind = "dns" | "https" | "lan_proxy" | "host" | "tls" | "api" | "cloud_sync";
+type EdgeKind =
+  | "dns"
+  | "https"
+  | "lan_proxy"
+  | "host"
+  | "tls"
+  | "api"
+  | "cloud_sync"
+  | "wan"
+  | "vpn";
 
 interface TopoEdge {
   id: string;
@@ -211,6 +222,7 @@ export function TopologyView({
   const [groupMode, setGroupMode] = useState<DockerGroupMode>("network");
   const [showCves, setShowCves] = useState<boolean>(true);
   const [showApis, setShowApis] = useState<boolean>(false);
+  const [showInternet, setShowInternet] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -357,11 +369,14 @@ export function TopologyView({
     return { ...guest, resolvedIp };
   });
 
-  // Detect Docker host guest on Proxmox
+  // Detect Docker host guest & Tailscale/VPN subnet router guest on Proxmox
   const dockerHostGuest =
     guests.find((g) => g.name.toLowerCase().includes("docker")) ||
     guests.find((g) => g.type === "qemu" && g.status === "running") ||
     null;
+
+  const tailscaleGuest =
+    guests.find((g) => /tailscale|wireguard|\bvpn\b/i.test(g.name)) || null;
 
   // Match Caddy routes to Proxmox host and guests
   const pveHostRoutes = effectiveRoutes.filter(
@@ -718,6 +733,9 @@ export function TopologyView({
     // Caddy is already represented in the Edge column, so hide duplicate card unless viewing Docker-only
     if (isCaddyContainer && filter !== "docker") return false;
 
+    if (filter === "wan") {
+      return isStepCa || (dashContainer !== null && c.id === dashContainer.id);
+    }
     if (filter === "https") return hasRoute || isStepCa;
     if (filter === "apis") return apiNodeIds.has(nodeId);
     if (filter === "issues") return hasIssue;
@@ -784,6 +802,15 @@ export function TopologyView({
     const nodeId = `guest-${g.vmid}`;
     if (filter === "issues") return g.status !== "running";
     if (filter === "apis") return apiNodeIds.has(nodeId);
+    if (filter === "wan") {
+      const gName = g.name.toLowerCase();
+      return (
+        (tailscaleGuest !== null && g.vmid === tailscaleGuest.vmid) ||
+        (dockerHostGuest !== null && g.vmid === dockerHostGuest.vmid) ||
+        gName.includes("dns") ||
+        gName.includes("adguard")
+      );
+    }
     if (filter === "https") {
       return (
         (routesByGuestId.get(g.vmid)?.length || 0) > 0 ||
@@ -792,6 +819,13 @@ export function TopologyView({
     }
     return true;
   });
+
+  const internetVisible =
+    filter === "wan" ||
+    (showInternet && filter !== "docker" && filter !== "issues") ||
+    (filter === "issues" &&
+      tailscaleGuest !== null &&
+      tailscaleGuest.status !== "running");
 
   const showCloudBand =
     Boolean(merchant) &&
@@ -820,7 +854,52 @@ export function TopologyView({
     edges.push({ id: "ag-caddy", from: "adguard", to: "caddy", kind: "dns" });
   }
 
-  if (pve && pveHostRoutes.length > 0 && filter !== "docker" && filter !== "apis") {
+  // Greater Internet / WAN & Tailscale WireGuard VPN edges
+  if (internetVisible) {
+    if (filter !== "apis") {
+      edges.push({ id: "wan-lan", from: "internet-wan", to: "lan", kind: "wan" });
+      edges.push({
+        id: "wan-upstream",
+        from: "adguard",
+        to: "internet-upstream",
+        kind: "wan",
+      });
+    }
+    const tailscaleVisible =
+      tailscaleGuest !== null &&
+      visibleGuests.some((g) => g.vmid === tailscaleGuest.vmid);
+    if (tailscaleGuest && tailscaleVisible) {
+      edges.push({
+        id: "vpn-remote-gw",
+        from: "internet-remote",
+        to: `guest-${tailscaleGuest.vmid}`,
+        kind: "vpn",
+      });
+      edges.push({
+        id: "vpn-gw-adguard",
+        from: `guest-${tailscaleGuest.vmid}`,
+        to: "adguard",
+        kind: "vpn",
+      });
+      if (filter !== "apis") {
+        edges.push({
+          id: "vpn-gw-caddy",
+          from: `guest-${tailscaleGuest.vmid}`,
+          to: "caddy",
+          kind: "vpn",
+        });
+      }
+    } else {
+      edges.push({
+        id: "wan-remote-gw",
+        from: "internet-remote",
+        to: "internet-wan",
+        kind: "vpn",
+      });
+    }
+  }
+
+  if (pve && pveHostRoutes.length > 0 && filter !== "docker" && filter !== "apis" && filter !== "wan") {
     edges.push({
       id: "caddy-pve",
       from: "caddy",
@@ -889,7 +968,7 @@ export function TopologyView({
           kind: "cloud_sync",
         });
       }
-    } else if (apisVisible) {
+    } else if (apisVisible || (filter === "wan" && (link.to === "cloud-merchant" || link.to === "cloud-github"))) {
       edges.push({
         id: link.id,
         from: link.from,
@@ -933,10 +1012,16 @@ export function TopologyView({
         let d: string;
 
         const verticallyStacked =
-          r2.top > r1.bottom + 24 || r1.top > r2.bottom + 24;
+          r2.top > r1.bottom + 18 || r1.top > r2.bottom + 18;
+        const touchesTopInternetBand =
+          edge.from.startsWith("internet-") !== edge.to.startsWith("internet-");
 
-        if (Math.abs(fromCenterX - toCenterX) < 80 || (edge.kind === "api" && verticallyStacked && Math.abs(fromCenterX - toCenterX) < 260)) {
-          // Vertical S-curve (same column or top-band to bottom Cloud band)
+        if (
+          Math.abs(fromCenterX - toCenterX) < 80 ||
+          (touchesTopInternetBand && verticallyStacked) ||
+          (edge.kind === "api" && verticallyStacked && Math.abs(fromCenterX - toCenterX) < 260)
+        ) {
+          // Vertical S-curve (same column, top WAN band <-> LAN, or bottom Cloud band)
           const upper = fromCenterY <= toCenterY ? r1 : r2;
           const lower = fromCenterY <= toCenterY ? r2 : r1;
           x1 = upper.left - canvasRect.left + upper.width / 2;
@@ -954,13 +1039,13 @@ export function TopologyView({
           const dx = Math.max(34, Math.min(130, (x2 - x1) * 0.48));
           d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
         } else {
-          // Right-to-left (e.g., step-ca TLS or dash -> Proxmox/AdGuard API)
+          // Right-to-left (e.g., step-ca TLS, VPN router -> AdGuard/Caddy, or dash -> Proxmox/AdGuard API)
           x1 = r1.left - canvasRect.left;
           y1 = fromCenterY;
           x2 = r2.right - canvasRect.left;
           y2 = toCenterY;
           const dx = Math.max(40, Math.min(140, (x1 - x2) * 0.45));
-          const lift = edge.kind === "api" ? 28 : -26;
+          const lift = edge.kind === "api" ? 28 : edge.kind === "vpn" ? 18 : -26;
           d = `M ${x1} ${y1} C ${x1 - dx} ${y1 + lift}, ${x2 + dx} ${y2 + lift}, ${x2} ${y2}`;
         }
 
@@ -1000,12 +1085,21 @@ export function TopologyView({
       window.removeEventListener("resize", scheduleMeasure);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [edgeSignature, filter, groupMode, showCves, showApis, showCloudBand]);
+  }, [edgeSignature, filter, groupMode, showCves, showApis, showInternet, showCloudBand]);
 
   // Search spotlight matching across all node IDs
   const trimmedSearch = searchQuery.trim().toLowerCase();
   const searchMatchedIds = new Set<string>();
   if (trimmedSearch) {
+    if ("public internet wan isp firewall nat zero open ports external".includes(trimmedSearch)) {
+      searchMatchedIds.add("internet-wan");
+    }
+    if ("remote devices phone laptop cellular tailscale wireguard vpn tunnel external".includes(trimmedSearch)) {
+      searchMatchedIds.add("internet-remote");
+    }
+    if ("upstream dns forwarder registries docker hub github cloudflare quad9 internet".includes(trimmedSearch)) {
+      searchMatchedIds.add("internet-upstream");
+    }
     if ("home lan 192.168.86.0/24".includes(trimmedSearch)) searchMatchedIds.add("lan");
     if (`adguard home dns ${adguardHostIp}`.toLowerCase().includes(trimmedSearch)) searchMatchedIds.add("adguard");
     if (
@@ -1165,6 +1259,7 @@ export function TopologyView({
             {(
               [
                 { id: "all", label: "Full Map" },
+                { id: "wan", label: "WAN / VPN" },
                 { id: "https", label: "HTTPS Routes" },
                 { id: "apis", label: "API Flows" },
                 { id: "docker", label: "Docker Only" },
@@ -1198,6 +1293,18 @@ export function TopologyView({
               By Stack
             </button>
           </div>
+
+          {filter !== "wan" && filter !== "docker" && (
+            <button
+              type="button"
+              className={`btn btn-sm ${showInternet ? "btn-active-pill" : ""}`}
+              onClick={() => setShowInternet((v) => !v)}
+              title="Show or hide the Greater Internet & Tailscale VPN perimeter band"
+            >
+              <Globe size={13} />
+              Internet
+            </button>
+          )}
 
           {filter !== "apis" && (
             <button
@@ -1314,6 +1421,121 @@ export function TopologyView({
               );
             })}
           </svg>
+
+          {/* Top Full-Width Band: Greater Internet & WAN Perimeter */}
+          {internetVisible && (
+            <div className="topo-wan-band">
+              <div className="topo-col-head">
+                <span>Greater Internet · External WAN</span>
+                <span className="mono">
+                  {tailscaleGuest
+                    ? `Zero Open Ports · Tailscale LXC ${tailscaleGuest.vmid}`
+                    : "Zero Open Ports · NAT Firewall"}
+                </span>
+              </div>
+
+              <div className="topo-wan-grid">
+                <button
+                  ref={registerNode("internet-wan")}
+                  type="button"
+                  className={`topo-node topo-node-wan ${nodeToneClass("internet-wan")}`}
+                  onClick={() => handleSelect("internet-wan")}
+                  onMouseEnter={() => setHoveredId("internet-wan")}
+                  onMouseLeave={() => setHoveredId(null)}
+                >
+                  <div className="topo-node-top">
+                    <div className="topo-node-icon wan-icon">
+                      <Globe size={15} />
+                    </div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="topo-node-title">Public Internet (WAN)</div>
+                      <div className="topo-node-sub mono">ISP · NAT Firewall Boundary</div>
+                    </div>
+                    <span className="pill pill-ok mono">0 ports</span>
+                  </div>
+                  <div className="topo-node-meta mono">
+                    <span>Outbound NAT only</span>
+                    <span>LAN isolated</span>
+                  </div>
+                </button>
+
+                <button
+                  ref={registerNode("internet-remote")}
+                  type="button"
+                  className={`topo-node topo-node-vpn ${nodeToneClass("internet-remote")}`}
+                  onClick={() => handleSelect("internet-remote")}
+                  onMouseEnter={() => setHoveredId("internet-remote")}
+                  onMouseLeave={() => setHoveredId(null)}
+                >
+                  <div className="topo-node-top">
+                    <div className="topo-node-icon vpn-icon">
+                      <Smartphone size={15} />
+                    </div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="topo-node-title">Remote Devices</div>
+                      <div className="topo-node-sub mono">
+                        Cellular / Away Wi-Fi · WireGuard
+                      </div>
+                    </div>
+                    <span
+                      className={`status-dot ${
+                        tailscaleGuest
+                          ? tailscaleGuest.status === "running"
+                            ? "ok"
+                            : "warn"
+                          : "muted"
+                      }`}
+                    />
+                  </div>
+                  <div className="topo-node-meta mono">
+                    <span>Tailscale E2E Mesh</span>
+                    <span>
+                      {tailscaleGuest
+                        ? `→ LXC ${tailscaleGuest.vmid} (${tailscaleGuest.resolvedIp || tailscaleGuest.name})`
+                        : "Add LXC 105"}
+                    </span>
+                  </div>
+                </button>
+
+                <button
+                  ref={registerNode("internet-upstream")}
+                  type="button"
+                  className={`topo-node topo-node-wan ${nodeToneClass("internet-upstream")}`}
+                  onClick={() => handleSelect("internet-upstream")}
+                  onMouseEnter={() => setHoveredId("internet-upstream")}
+                  onMouseLeave={() => setHoveredId(null)}
+                >
+                  <div className="topo-node-top">
+                    <div className="topo-node-icon wan-icon">
+                      <Cloud size={15} />
+                    </div>
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div className="topo-node-title">Upstream DNS &amp; Registries</div>
+                      <div className="topo-node-sub mono">
+                        AdGuard Upstreams · Docker · GitHub
+                      </div>
+                    </div>
+                    <span className={`status-dot ${ag || docker ? "ok" : "muted"}`} />
+                  </div>
+                  <div className="topo-node-meta mono">
+                    <span>
+                      {ag
+                        ? `${ag.dnsQueries.toLocaleString("en-US")} q/24h`
+                        : "DNS Forwarders"}
+                    </span>
+                    <span>{merchant ? "Firebase + CI" : "Image Pulls"}</span>
+                  </div>
+                </button>
+              </div>
+
+              <div className="topo-perimeter-divider" aria-hidden="true">
+                <span className="topo-perimeter-pill mono">
+                  <ShieldCheck size={12} />
+                  Private Homelab Perimeter · Zero Inbound Ports Exposed
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* Column 1: Network Edge (LAN -> AdGuard -> Caddy) */}
           {filter !== "docker" && (
@@ -1490,12 +1712,14 @@ export function TopologyView({
                         const gRoutes = routesByGuestId.get(g.vmid) || [];
                         const isDockerHost =
                           dockerHostGuest !== null && g.vmid === dockerHostGuest.vmid;
+                        const isVpnGateway =
+                          tailscaleGuest !== null && g.vmid === tailscaleGuest.vmid;
                         return (
                           <button
                             key={nodeId}
                             ref={registerNode(nodeId)}
                             type="button"
-                            className={`topo-node ${isDockerHost ? "topo-node-docker-host" : ""} ${nodeToneClass(nodeId)}`}
+                            className={`topo-node ${isDockerHost ? "topo-node-docker-host" : ""} ${isVpnGateway ? "topo-node-vpn-host" : ""} ${nodeToneClass(nodeId)}`}
                             onClick={() => handleSelect(nodeId)}
                             onMouseEnter={() => setHoveredId(nodeId)}
                             onMouseLeave={() => setHoveredId(null)}
@@ -1512,6 +1736,9 @@ export function TopologyView({
                               </span>
                               {isDockerHost && (
                                 <span className="pill pill-info mono">Docker</span>
+                              )}
+                              {isVpnGateway && (
+                                <span className="pill pill-ok mono">VPN</span>
                               )}
                             </div>
 
@@ -1854,6 +2081,14 @@ export function TopologyView({
                   <span>Traffic &amp; API Legend</span>
                 </div>
                 <div className="topo-legend-row">
+                  <span className="topo-legend-line kind-vpn" />
+                  <span>WireGuard / Tailscale VPN tunnel (E2E)</span>
+                </div>
+                <div className="topo-legend-row">
+                  <span className="topo-legend-line kind-wan" />
+                  <span>Greater Internet / WAN NAT egress</span>
+                </div>
+                <div className="topo-legend-row">
                   <span className="topo-legend-line kind-https" />
                   <span>Caddy HTTPS → Docker container</span>
                 </div>
@@ -1936,6 +2171,268 @@ export function TopologyView({
 
               <div className="card-footer-note">
                 <span>Auto-updates on every dashboard refresh</span>
+              </div>
+            </>
+          ) : selectedId === "internet-wan" ? (
+            <>
+              <div className="card-head">
+                <div className="card-title-group">
+                  <div className="app-badge infra">
+                    <Globe size={16} />
+                  </div>
+                  <div>
+                    <h3 className="card-title">Public Internet (WAN)</h3>
+                    <div className="card-sub mono">ISP · NAT Firewall Perimeter</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-icon btn-sm btn-ghost"
+                  onClick={() => setSelectedId(null)}
+                  aria-label="Clear selection"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+
+              <div className="stat-strip">
+                <div className="stat-tile">
+                  <div className="stat-tile-label">Inbound Ports</div>
+                  <div className="stat-tile-value">0 open</div>
+                </div>
+                <div className="stat-tile">
+                  <div className="stat-tile-label">Remote Entry</div>
+                  <div className="stat-tile-value">
+                    {tailscaleGuest ? "Tailscale" : "LAN Only"}
+                  </div>
+                </div>
+              </div>
+
+              <p className="modal-desc">
+                Your home router NAT blocks all unsolicited inbound connections.
+                All <code>*.home.arpa</code> services stay invisible to public internet
+                scanners; only outbound traffic and encrypted WireGuard tunnels cross
+                the perimeter.
+              </p>
+
+              <div className="ops-subhead">
+                <span>Perimeter Connections</span>
+              </div>
+              <div className="topo-inspector-list">
+                <button
+                  type="button"
+                  className="ops-row ops-row-btn"
+                  onClick={() => setSelectedId("lan")}
+                >
+                  <div className="mini-row-left">
+                    <span className="status-dot ok" />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="mini-row-title">Home LAN (192.168.86.0/24)</div>
+                      <div className="mini-row-sub mono">Outbound NAT egress</div>
+                    </div>
+                  </div>
+                  <span className="type-tag">NAT</span>
+                </button>
+                <button
+                  type="button"
+                  className="ops-row ops-row-btn"
+                  onClick={() =>
+                    setSelectedId(
+                      tailscaleGuest ? `guest-${tailscaleGuest.vmid}` : "internet-remote"
+                    )
+                  }
+                >
+                  <div className="mini-row-left">
+                    <span
+                      className={`status-dot ${
+                        tailscaleGuest?.status === "running" ? "ok" : "muted"
+                      }`}
+                    />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="mini-row-title">
+                        {tailscaleGuest
+                          ? `${tailscaleGuest.name} (LXC ${tailscaleGuest.vmid})`
+                          : "Tailscale Subnet Router"}
+                      </div>
+                      <div className="mini-row-sub mono">
+                        {tailscaleGuest
+                          ? `${tailscaleGuest.resolvedIp || "192.168.86.55"} · WireGuard`
+                          : "Not detected on Proxmox yet"}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="type-tag">VPN</span>
+                </button>
+                {merchant && (
+                  <button
+                    type="button"
+                    className="ops-row ops-row-btn"
+                    onClick={() => setSelectedId("cloud-merchant")}
+                  >
+                    <div className="mini-row-left">
+                      <span
+                        className={`status-dot ${
+                          merchant.storeProbe?.reachability === "online" ? "ok" : "warn"
+                        }`}
+                      />
+                      <div style={{ minWidth: 0 }}>
+                        <div className="mini-row-title">{merchant.name}</div>
+                        <div className="mini-row-sub mono">
+                          Public Firebase Production
+                        </div>
+                      </div>
+                    </div>
+                    <span className="type-tag">Cloud</span>
+                  </button>
+                )}
+              </div>
+            </>
+          ) : selectedId === "internet-remote" ? (
+            <>
+              <div className="card-head">
+                <div className="card-title-group">
+                  <div className="app-badge ok">
+                    <Smartphone size={16} />
+                  </div>
+                  <div>
+                    <h3 className="card-title">Remote Devices</h3>
+                    <div className="card-sub mono">Tailscale WireGuard Mesh</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-icon btn-sm btn-ghost"
+                  onClick={() => setSelectedId(null)}
+                  aria-label="Clear selection"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+
+              <div className="topo-kv-list mono">
+                <div className="topo-kv">
+                  <span>Encryption</span>
+                  <strong>WireGuard E2E</strong>
+                </div>
+                <div className="topo-kv">
+                  <span>Subnet Router</span>
+                  <strong>
+                    {tailscaleGuest
+                      ? `LXC ${tailscaleGuest.vmid} (${tailscaleGuest.status})`
+                      : "Pending setup"}
+                  </strong>
+                </div>
+                <div className="topo-kv">
+                  <span>Gateway IP</span>
+                  <strong>{tailscaleGuest?.resolvedIp || "192.168.86.55"}</strong>
+                </div>
+                <div className="topo-kv">
+                  <span>Split DNS</span>
+                  <strong>home.arpa → {adguardHostIp || "192.168.86.51"}</strong>
+                </div>
+              </div>
+
+              <p className="modal-desc">
+                Remote phones and laptops connect over an outbound-punched WireGuard
+                tunnel directly into your subnet router, resolving{" "}
+                <code>*.home.arpa</code> through AdGuard and hitting Caddy over
+                internal HTTPS with zero router ports opened.
+              </p>
+
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {tailscaleGuest && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setSelectedId(`guest-${tailscaleGuest.vmid}`)}
+                  >
+                    <KeyRound size={13} />
+                    Inspect LXC {tailscaleGuest.vmid}
+                  </button>
+                )}
+                <a
+                  href="https://login.tailscale.com/admin/machines"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-primary btn-sm"
+                >
+                  Tailscale Admin <ArrowUpRight size={13} />
+                </a>
+              </div>
+            </>
+          ) : selectedId === "internet-upstream" ? (
+            <>
+              <div className="card-head">
+                <div className="card-title-group">
+                  <div className="app-badge infra">
+                    <Cloud size={16} />
+                  </div>
+                  <div>
+                    <h3 className="card-title">Upstream DNS &amp; Registries</h3>
+                    <div className="card-sub mono">External Outbound Services</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-icon btn-sm btn-ghost"
+                  onClick={() => setSelectedId(null)}
+                  aria-label="Clear selection"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+
+              <div className="topo-kv-list mono">
+                <div className="topo-kv">
+                  <span>DNS Forwarder</span>
+                  <strong>AdGuard Home ({adguardHostIp || "192.168.86.51"})</strong>
+                </div>
+                {ag && (
+                  <>
+                    <div className="topo-kv">
+                      <span>24h Queries</span>
+                      <strong>{ag.dnsQueries.toLocaleString("en-US")}</strong>
+                    </div>
+                    <div className="topo-kv">
+                      <span>Blocked</span>
+                      <strong>{ag.blockedPct}%</strong>
+                    </div>
+                  </>
+                )}
+                <div className="topo-kv">
+                  <span>Registries</span>
+                  <strong>Docker Hub · GHCR · Trivy DB</strong>
+                </div>
+                <div className="topo-kv">
+                  <span>Source Control</span>
+                  <strong>GitHub (git pull &amp; Actions)</strong>
+                </div>
+              </div>
+
+              <p className="modal-desc">
+                Non-<code>.home.arpa</code> DNS lookups are forwarded upstream by
+                AdGuard Home after ad/tracker filtering. Outbound HTTPS is also used
+                for container image pulls, Trivy vulnerability DB updates, and GitHub
+                repository syncs.
+              </p>
+
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setSelectedId("adguard")}
+                >
+                  Inspect AdGuard
+                </button>
+                {merchant && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => setSelectedId("cloud-merchant")}
+                  >
+                    Inspect {merchant.name}
+                  </button>
+                )}
               </div>
             </>
           ) : selectedId === "lan" ? (
@@ -2261,6 +2758,41 @@ export function TopologyView({
                         <ArrowUpRight size={13} style={{ color: "var(--ink-muted)" }} />
                       </a>
                     ))}
+                  </div>
+                </>
+              )}
+
+              {tailscaleGuest && selectedGuest.vmid === tailscaleGuest.vmid && (
+                <>
+                  <div className="topo-cve-box">
+                    <div className="ops-subhead">
+                      <span>Tailscale Subnet Router</span>
+                      <span className="pill pill-ok">
+                        <ShieldCheck size={11} /> E2E VPN
+                      </span>
+                    </div>
+                    <div className="field-hint mono">
+                      Split DNS: home.arpa → {adguardHostIp || "192.168.86.51"} · Zero
+                      open router ports
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setSelectedId("internet-remote")}
+                    >
+                      <Smartphone size={13} />
+                      Remote Devices
+                    </button>
+                    <a
+                      href="https://login.tailscale.com/admin/machines"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-primary btn-sm"
+                    >
+                      Tailscale Admin <ArrowUpRight size={13} />
+                    </a>
                   </div>
                 </>
               )}
