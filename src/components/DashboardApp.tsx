@@ -205,15 +205,17 @@ export function DashboardApp({
 
   // Sync saved theme, privacy preference & URL hash view from browser after hydration
   useEffect(() => {
+    const mq =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-color-scheme: dark)")
+        : null;
+
     const syncPrefs = () => {
       const storedTheme = window.localStorage.getItem("dash_theme");
       if (storedTheme === "dark" || storedTheme === "light") {
         setTheme(storedTheme);
-      } else if (
-        window.matchMedia &&
-        window.matchMedia("(prefers-color-scheme: dark)").matches
-      ) {
-        setTheme("dark");
+      } else if (mq) {
+        setTheme(mq.matches ? "dark" : "light");
       }
       const savedPrivacy = window.localStorage.getItem("dash_privacy_blur");
       if (savedPrivacy === "1" || savedPrivacy === "0") {
@@ -223,14 +225,22 @@ export function DashboardApp({
         setActiveView("topology");
       }
     };
+    const onSystemThemeChange = (e: MediaQueryListEvent) => {
+      const storedTheme = window.localStorage.getItem("dash_theme");
+      if (storedTheme !== "dark" && storedTheme !== "light") {
+        setTheme(e.matches ? "dark" : "light");
+      }
+    };
     const onHash = () => {
       setActiveView(window.location.hash === "#topology" ? "topology" : "overview");
     };
     const frame = window.requestAnimationFrame(syncPrefs);
     window.addEventListener("hashchange", onHash);
+    mq?.addEventListener("change", onSystemThemeChange);
     return () => {
       window.cancelAnimationFrame(frame);
       window.removeEventListener("hashchange", onHash);
+      mq?.removeEventListener("change", onSystemThemeChange);
     };
   }, []);
 
@@ -249,7 +259,15 @@ export function DashboardApp({
   function toggleTheme() {
     const next = theme === "light" ? "dark" : "light";
     setTheme(next);
-    window.localStorage.setItem("dash_theme", next);
+    const osTheme =
+      window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light";
+    if (next === osTheme) {
+      window.localStorage.removeItem("dash_theme");
+    } else {
+      window.localStorage.setItem("dash_theme", next);
+    }
   }
 
   function togglePrivacy() {
