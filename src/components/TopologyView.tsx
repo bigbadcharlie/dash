@@ -26,6 +26,7 @@ import {
   ShoppingBag,
   Smartphone,
   Store,
+  Tv,
   Webhook,
   X,
 } from "lucide-react";
@@ -260,6 +261,10 @@ export function TopologyView({
     data.settings.vpnEnabled && data.infra.vpn?.state === "ok"
       ? data.infra.vpn.data
       : null;
+  const jellyfinSummary =
+    data.settings.jellyfinEnabled && data.infra.jellyfin?.state === "ok"
+      ? data.infra.jellyfin.data
+      : null;
   const merchant =
     data.settings.merchantEnabled && data.merchant?.state === "ok"
       ? data.merchant.data
@@ -382,6 +387,9 @@ export function TopologyView({
   const tailscaleGuest =
     guests.find((g) => /tailscale|wireguard|\bvpn\b/i.test(g.name)) || null;
 
+  const jellyfinGuest =
+    guests.find((g) => g.name.toLowerCase().includes("jellyfin")) || null;
+
   // Match Caddy routes to Proxmox host and guests
   const pveHostRoutes = effectiveRoutes.filter(
     (r) =>
@@ -446,6 +454,12 @@ export function TopologyView({
   );
   const gluetunContainer = matchContainerByServiceName(allContainers, "gluetun");
   const qbitContainer = matchContainerByServiceName(allContainers, "qbittorrent");
+  const seerrContainer =
+    matchContainerByServiceName(allContainers, "seerr") ||
+    matchContainerByServiceName(allContainers, "jellyseerr");
+  const sonarrContainer = matchContainerByServiceName(allContainers, "sonarr");
+  const radarrContainer = matchContainerByServiceName(allContainers, "radarr");
+  const prowlarrContainer = matchContainerByServiceName(allContainers, "prowlarr");
 
   const dashNodeId = dashContainer
     ? `container-${dashContainer.id}`
@@ -620,6 +634,20 @@ export function TopologyView({
         kind: "api",
       });
     }
+    if (jellyfinGuest && data.settings.jellyfinEnabled) {
+      apiLinks.push({
+        id: "api-dash-jellyfin",
+        from: dashNodeId,
+        fromLabel: dashLabel,
+        to: `guest-${jellyfinGuest.vmid}`,
+        toLabel: `${jellyfinGuest.name} (LXC ${jellyfinGuest.vmid})`,
+        endpoint: "GET :8096/Sessions & Counts",
+        auth: data.settings.jellyfinApiKeyConfigured ? "API Key" : "Unconfigured",
+        status: moduleStateToStatus(data.infra.jellyfin.state),
+        latencyMs: data.infra.jellyfin.latencyMs,
+        kind: "api",
+      });
+    }
     if (dockerHostGuest && data.settings.updaterEnabled) {
       apiLinks.push({
         id: "api-dash-updater",
@@ -684,6 +712,157 @@ export function TopologyView({
               ? "ok"
               : "muted",
         latencyMs: data.merchant.latencyMs,
+        kind: "api",
+      });
+    }
+  }
+
+  // Media Automation Pipeline: Seerr -> Sonarr/Radarr/Jellyfin, Prowlarr -> Sonarr/Radarr, Arr -> qBit/Gluetun -> Jellyfin
+  const pairStatus = (
+    aRunning: boolean,
+    bRunning: boolean
+  ): "ok" | "warn" => (aRunning && bRunning ? "ok" : "warn");
+  const downloadClientTarget = qbitContainer || gluetunContainer;
+  const jellyfinNodeId = jellyfinGuest ? `guest-${jellyfinGuest.vmid}` : null;
+  const jellyfinRunning = jellyfinGuest?.status === "running";
+
+  if (seerrContainer) {
+    const seerrRunning = seerrContainer.state === "running";
+    if (sonarrContainer) {
+      apiLinks.push({
+        id: "api-seerr-sonarr",
+        from: `container-${seerrContainer.id}`,
+        fromLabel: seerrContainer.name,
+        to: `container-${sonarrContainer.id}`,
+        toLabel: sonarrContainer.name,
+        endpoint: "POST :8989/api/v3/series",
+        auth: "API Key",
+        status: pairStatus(seerrRunning, sonarrContainer.state === "running"),
+        latencyMs: null,
+        kind: "api",
+      });
+    }
+    if (radarrContainer) {
+      apiLinks.push({
+        id: "api-seerr-radarr",
+        from: `container-${seerrContainer.id}`,
+        fromLabel: seerrContainer.name,
+        to: `container-${radarrContainer.id}`,
+        toLabel: radarrContainer.name,
+        endpoint: "POST :7878/api/v3/movie",
+        auth: "API Key",
+        status: pairStatus(seerrRunning, radarrContainer.state === "running"),
+        latencyMs: null,
+        kind: "api",
+      });
+    }
+    if (jellyfinGuest && jellyfinNodeId) {
+      apiLinks.push({
+        id: "api-seerr-jellyfin",
+        from: `container-${seerrContainer.id}`,
+        fromLabel: seerrContainer.name,
+        to: jellyfinNodeId,
+        toLabel: `${jellyfinGuest.name} (LXC ${jellyfinGuest.vmid})`,
+        endpoint: "Auth & Library Sync :8096",
+        auth: "API Key",
+        status: pairStatus(seerrRunning, jellyfinRunning),
+        latencyMs: null,
+        kind: "api",
+      });
+    }
+  }
+
+  if (prowlarrContainer) {
+    const prowRunning = prowlarrContainer.state === "running";
+    if (sonarrContainer) {
+      apiLinks.push({
+        id: "api-prowlarr-sonarr",
+        from: `container-${prowlarrContainer.id}`,
+        fromLabel: prowlarrContainer.name,
+        to: `container-${sonarrContainer.id}`,
+        toLabel: sonarrContainer.name,
+        endpoint: "Indexer Sync (Torznab)",
+        auth: "API Key",
+        status: pairStatus(prowRunning, sonarrContainer.state === "running"),
+        latencyMs: null,
+        kind: "api",
+      });
+    }
+    if (radarrContainer) {
+      apiLinks.push({
+        id: "api-prowlarr-radarr",
+        from: `container-${prowlarrContainer.id}`,
+        fromLabel: prowlarrContainer.name,
+        to: `container-${radarrContainer.id}`,
+        toLabel: radarrContainer.name,
+        endpoint: "Indexer Sync (Torznab)",
+        auth: "API Key",
+        status: pairStatus(prowRunning, radarrContainer.state === "running"),
+        latencyMs: null,
+        kind: "api",
+      });
+    }
+  }
+
+  if (sonarrContainer) {
+    const sonarrRunning = sonarrContainer.state === "running";
+    if (downloadClientTarget) {
+      apiLinks.push({
+        id: "api-sonarr-qbit",
+        from: `container-${sonarrContainer.id}`,
+        fromLabel: sonarrContainer.name,
+        to: `container-${downloadClientTarget.id}`,
+        toLabel: downloadClientTarget.name,
+        endpoint: "Send TV Torrents :8080",
+        auth: "WebUI Auth",
+        status: pairStatus(sonarrRunning, downloadClientTarget.state === "running"),
+        latencyMs: null,
+        kind: "api",
+      });
+    }
+    if (jellyfinGuest && jellyfinNodeId) {
+      apiLinks.push({
+        id: "api-sonarr-jellyfin",
+        from: `container-${sonarrContainer.id}`,
+        fromLabel: sonarrContainer.name,
+        to: jellyfinNodeId,
+        toLabel: `${jellyfinGuest.name} (LXC ${jellyfinGuest.vmid})`,
+        endpoint: "/mnt/media & Library Scan",
+        auth: "NFS / API",
+        status: pairStatus(sonarrRunning, jellyfinRunning),
+        latencyMs: null,
+        kind: "api",
+      });
+    }
+  }
+
+  if (radarrContainer) {
+    const radarrRunning = radarrContainer.state === "running";
+    if (downloadClientTarget) {
+      apiLinks.push({
+        id: "api-radarr-qbit",
+        from: `container-${radarrContainer.id}`,
+        fromLabel: radarrContainer.name,
+        to: `container-${downloadClientTarget.id}`,
+        toLabel: downloadClientTarget.name,
+        endpoint: "Send Movie Torrents :8080",
+        auth: "WebUI Auth",
+        status: pairStatus(radarrRunning, downloadClientTarget.state === "running"),
+        latencyMs: null,
+        kind: "api",
+      });
+    }
+    if (jellyfinGuest && jellyfinNodeId) {
+      apiLinks.push({
+        id: "api-radarr-jellyfin",
+        from: `container-${radarrContainer.id}`,
+        fromLabel: radarrContainer.name,
+        to: jellyfinNodeId,
+        toLabel: `${jellyfinGuest.name} (LXC ${jellyfinGuest.vmid})`,
+        endpoint: "/mnt/media & Library Scan",
+        auth: "NFS / API",
+        status: pairStatus(radarrRunning, jellyfinRunning),
+        latencyMs: null,
         kind: "api",
       });
     }
@@ -2861,6 +3040,72 @@ export function TopologyView({
                   </div>
                 </>
               )}
+
+              {jellyfinGuest &&
+                selectedGuest.vmid === jellyfinGuest.vmid &&
+                jellyfinSummary && (
+                  <>
+                    <div className="topo-cve-box">
+                      <div className="ops-subhead">
+                        <span>Jellyfin Media Server</span>
+                        <span
+                          className={`pill ${jellyfinSummary.activeStreams > 0 ? "pill-ok" : "pill-neutral"}`}
+                        >
+                          <Tv size={11} />{" "}
+                          {jellyfinSummary.activeStreams > 0
+                            ? `${jellyfinSummary.activeStreams} Streaming`
+                            : "Idle"}
+                        </span>
+                      </div>
+                      <div className="stat-strip-3" style={{ marginTop: 6 }}>
+                        <div className="stat-tile">
+                          <div className="stat-tile-label">Movies</div>
+                          <div className="stat-tile-value">
+                            {jellyfinSummary.movieCount.toLocaleString("en-US")}
+                          </div>
+                        </div>
+                        <div className="stat-tile">
+                          <div className="stat-tile-label">Shows</div>
+                          <div className="stat-tile-value">
+                            {jellyfinSummary.seriesCount.toLocaleString("en-US")}
+                          </div>
+                        </div>
+                        <div className="stat-tile">
+                          <div className="stat-tile-label">Episodes</div>
+                          <div className="stat-tile-value">
+                            {jellyfinSummary.episodeCount.toLocaleString("en-US")}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="field-hint mono" style={{ marginTop: 6 }}>
+                        {jellyfinSummary.serverName}
+                        {jellyfinSummary.version ? ` v${jellyfinSummary.version}` : ""} ·
+                        Bind-mounted /mnt/media
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <a
+                        href={
+                          data.settings.jellyfinPublicUrl ||
+                          "https://jellyfin.home.arpa"
+                        }
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-primary btn-sm"
+                      >
+                        Open Jellyfin <ArrowUpRight size={13} />
+                      </a>
+                      <a
+                        href="https://requests.home.arpa"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-sm"
+                      >
+                        Open Seerr <ArrowUpRight size={13} />
+                      </a>
+                    </div>
+                  </>
+                )}
 
               {renderApiConnectionsFor(`guest-${selectedGuest.vmid}`)}
             </>

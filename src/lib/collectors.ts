@@ -14,6 +14,9 @@ import type {
   DockerSummary,
   DownloadsVpnSummary,
   GarageSummary,
+  JellyfinRecentItem,
+  JellyfinSessionItem,
+  JellyfinSummary,
   MerchantChannelStatus,
   MerchantDeployStatus,
   MerchantEndpointProbe,
@@ -1504,6 +1507,64 @@ function extractSidCookie(setCookie: string | string[] | undefined): string | nu
   return pairs.length > 0 ? pairs.join("; ") : null;
 }
 
+export async function loginQbitSession(
+  qbitBase: string,
+  username: string,
+  password: string | null
+): Promise<Record<string, string>> {
+  let cookieHeader: string | null = null;
+  if (password) {
+    const formBody = `username=${encodeURIComponent(
+      username || "admin"
+    )}&password=${encodeURIComponent(password)}`;
+    const loginRes = await requestText(`${qbitBase}/api/v2/auth/login`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Referer: qbitBase,
+        Origin: qbitBase,
+      },
+      body: formBody,
+      timeoutMs: 4000,
+    });
+    if (loginRes.status >= 200 && loginRes.status < 300) {
+      cookieHeader = extractSidCookie(loginRes.headers["set-cookie"]);
+      if (!cookieHeader) {
+        const bodyLower = loginRes.body.trim().toLowerCase();
+        if (bodyLower.includes("fail")) {
+          throw new Error("Invalid qBittorrent username or password.");
+        }
+        throw new Error(
+          `qBittorrent login returned "${loginRes.body.trim() || "no session cookie"}" — verify username & password.`
+        );
+      }
+    } else if (loginRes.status === 403) {
+      const detail = loginRes.body.trim();
+      throw new Error(
+        detail
+          ? `qBittorrent 403: ${detail}`
+          : "qBittorrent login rejected (403 — check credentials or restart qbittorrent to clear IP ban)."
+      );
+    } else {
+      const detail = loginRes.body.trim();
+      throw new Error(
+        detail
+          ? `qBittorrent auth HTTP ${loginRes.status}: ${detail}`
+          : `qBittorrent auth returned HTTP ${loginRes.status}`
+      );
+    }
+  }
+
+  const qHeaders: Record<string, string> = {
+    Referer: qbitBase,
+    Origin: qbitBase,
+  };
+  if (cookieHeader) {
+    qHeaders.Cookie = cookieHeader;
+  }
+  return qHeaders;
+}
+
 export async function collectDownloadsVpn(
   config: ResolvedDashConfig
 ): Promise<ModuleResult<DownloadsVpnSummary>> {
@@ -1597,12 +1658,13 @@ export async function collectDownloadsVpn(
     }
   }
 
-  // 2. Fetch qBittorrent transfer speeds & active torrent queue
+  // 2. Fetch qBittorrent transfer speeds, alt-speed mode & active torrent queue
   const qbit: DownloadsVpnSummary["qbit"] = {
     configured: Boolean(qbitBase && config.qbitPassword),
     connected: false,
     dlSpeedBytes: 0,
     upSpeedBytes: 0,
+    altSpeedEnabled: false,
     activeCount: 0,
     downloadingCount: 0,
     seedingCount: 0,
@@ -1614,58 +1676,13 @@ export async function collectDownloadsVpn(
 
   if (qbitBase) {
     try {
-      let cookieHeader: string | null = null;
-      if (config.qbitPassword) {
-        const formBody = `username=${encodeURIComponent(
-          config.qbitUsername || "admin"
-        )}&password=${encodeURIComponent(config.qbitPassword)}`;
-        const loginRes = await requestText(`${qbitBase}/api/v2/auth/login`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/x-www-form-urlencoded",
-            Referer: qbitBase,
-            Origin: qbitBase,
-          },
-          body: formBody,
-          timeoutMs: 4000,
-        });
-        if (loginRes.status >= 200 && loginRes.status < 300) {
-          cookieHeader = extractSidCookie(loginRes.headers["set-cookie"]);
-          if (!cookieHeader) {
-            const bodyLower = loginRes.body.trim().toLowerCase();
-            if (bodyLower.includes("fail")) {
-              throw new Error("Invalid qBittorrent username or password.");
-            }
-            throw new Error(
-              `qBittorrent login returned "${loginRes.body.trim() || "no session cookie"}" — verify username & password.`
-            );
-          }
-        } else if (loginRes.status === 403) {
-          const detail = loginRes.body.trim();
-          throw new Error(
-            detail
-              ? `qBittorrent 403: ${detail}`
-              : "qBittorrent login rejected (403 — check credentials or restart qbittorrent to clear IP ban)."
-          );
-        } else {
-          const detail = loginRes.body.trim();
-          throw new Error(
-            detail
-              ? `qBittorrent auth HTTP ${loginRes.status}: ${detail}`
-              : `qBittorrent auth returned HTTP ${loginRes.status}`
-          );
-        }
-      }
+      const qHeaders = await loginQbitSession(
+        qbitBase,
+        config.qbitUsername || "admin",
+        config.qbitPassword
+      );
 
-      const qHeaders: Record<string, string> = {
-        Referer: qbitBase,
-        Origin: qbitBase,
-      };
-      if (cookieHeader) {
-        qHeaders.Cookie = cookieHeader;
-      }
-
-      const [transferRes, torrentsRes] = await Promise.all([
+      const [transferRes, torrentsRes, speedModeRes] = await Promise.all([
         requestJson<QbitTransferInfoRaw>(`${qbitBase}/api/v2/transfer/info`, {
           headers: qHeaders,
           timeoutMs: 4000,
@@ -1677,6 +1694,10 @@ export async function collectDownloadsVpn(
             timeoutMs: 4500,
           }
         ).catch(() => ({ data: [] as QbitTorrentRaw[] })),
+        requestText(`${qbitBase}/api/v2/transfer/speedLimitsMode`, {
+          headers: qHeaders,
+          timeoutMs: 3000,
+        }).catch(() => null),
       ]);
 
       const rawTorrents = Array.isArray(torrentsRes.data) ? torrentsRes.data : [];
@@ -1745,6 +1766,7 @@ export async function collectDownloadsVpn(
       qbit.connected = true;
       qbit.dlSpeedBytes = Number(transferRes.data?.dl_info_speed) || 0;
       qbit.upSpeedBytes = Number(transferRes.data?.up_info_speed) || 0;
+      qbit.altSpeedEnabled = speedModeRes?.body.trim() === "1";
       qbit.activeCount = activeCount;
       qbit.downloadingCount = downloadingCount;
       qbit.seedingCount = seedingCount;
@@ -1783,6 +1805,201 @@ export async function collectDownloadsVpn(
   };
 }
 
+interface JellyfinSystemInfoRaw {
+  ServerName?: string;
+  Version?: string;
+}
+
+interface JellyfinCountsRaw {
+  MovieCount?: number;
+  SeriesCount?: number;
+  EpisodeCount?: number;
+}
+
+interface JellyfinItemRaw {
+  Id?: string;
+  Name?: string;
+  Type?: string;
+  SeriesName?: string;
+  ParentIndexNumber?: number;
+  IndexNumber?: number;
+  RunTimeTicks?: number;
+  DateCreated?: string;
+  ProductionYear?: number;
+}
+
+interface JellyfinSessionRaw {
+  Id?: string;
+  UserName?: string;
+  Client?: string;
+  DeviceName?: string;
+  NowPlayingItem?: JellyfinItemRaw;
+  PlayState?: {
+    IsPaused?: boolean;
+    PlayMethod?: string;
+    PositionTicks?: number;
+  };
+  TranscodingInfo?: unknown;
+}
+
+function formatEpisodeCode(
+  season: number | undefined,
+  ep: number | undefined
+): string | null {
+  if (typeof season === "number" && typeof ep === "number") {
+    return `S${String(season).padStart(2, "0")}E${String(ep).padStart(2, "0")}`;
+  }
+  if (typeof ep === "number") {
+    return `E${String(ep).padStart(2, "0")}`;
+  }
+  return null;
+}
+
+export async function collectJellyfin(
+  config: ResolvedDashConfig
+): Promise<ModuleResult<JellyfinSummary>> {
+  const fetchedAt = new Date().toISOString();
+  const base = trimTrailingSlash(config.jellyfinUrl);
+  const apiKey = config.jellyfinApiKey?.trim();
+
+  if (!config.jellyfinEnabled || !base || !apiKey) {
+    return {
+      state: "unconfigured",
+      data: null,
+      error:
+        "Add your Jellyfin API Key in Settings → Infrastructure to view live streams, library counts, and recently added media.",
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+
+  const headers = {
+    "X-Emby-Token": apiKey,
+    Accept: "application/json",
+  };
+
+  try {
+    const started = Date.now();
+    const [infoRes, countsRes, sessionsRes, recentRes] = await Promise.all([
+      requestJson<JellyfinSystemInfoRaw>(`${base}/System/Info`, {
+        headers,
+        timeoutMs: 4000,
+        allowInsecureTls: true,
+      }),
+      requestJson<JellyfinCountsRaw>(`${base}/Items/Counts`, {
+        headers,
+        timeoutMs: 4000,
+        allowInsecureTls: true,
+      }).catch(() => ({ data: {} as JellyfinCountsRaw })),
+      requestJson<JellyfinSessionRaw[]>(`${base}/Sessions`, {
+        headers,
+        timeoutMs: 4000,
+        allowInsecureTls: true,
+      }).catch(() => ({ data: [] as JellyfinSessionRaw[] })),
+      requestJson<{ Items?: JellyfinItemRaw[] }>(
+        `${base}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&SortBy=DateCreated&SortOrder=Descending&Limit=6&Fields=DateCreated,ProductionYear,SeriesName,ParentIndexNumber,IndexNumber`,
+        {
+          headers,
+          timeoutMs: 4500,
+          allowInsecureTls: true,
+        }
+      ).catch(() => ({ data: { Items: [] as JellyfinItemRaw[] } })),
+    ]);
+
+    const rawSessions = Array.isArray(sessionsRes.data) ? sessionsRes.data : [];
+    const sessions: JellyfinSessionItem[] = [];
+    let transcodingStreams = 0;
+
+    for (const s of rawSessions) {
+      if (!s.NowPlayingItem) continue;
+      const item = s.NowPlayingItem;
+      const epCode = formatEpisodeCode(item.ParentIndexNumber, item.IndexNumber);
+      const isEpisode = item.Type === "Episode" && item.SeriesName;
+      const title = isEpisode ? item.SeriesName! : item.Name || "Playing";
+      const subtitle = isEpisode
+        ? [epCode, item.Name].filter(Boolean).join(" · ") || null
+        : item.ProductionYear
+          ? String(item.ProductionYear)
+          : null;
+
+      const rawMethod = (s.PlayState?.PlayMethod || "").toLowerCase();
+      let playMethod: JellyfinSessionItem["playMethod"] = "Unknown";
+      if (s.TranscodingInfo || rawMethod === "transcode") {
+        playMethod = "Transcode";
+        transcodingStreams += 1;
+      } else if (rawMethod === "directstream") {
+        playMethod = "DirectStream";
+      } else if (rawMethod === "directplay") {
+        playMethod = "DirectPlay";
+      }
+
+      const pos = Number(s.PlayState?.PositionTicks) || 0;
+      const dur = Number(item.RunTimeTicks) || 0;
+      const progressPct =
+        dur > 0 ? Math.max(0, Math.min(100, Math.round((pos / dur) * 100))) : 0;
+
+      sessions.push({
+        id: s.Id || `${s.UserName || "user"}-${item.Id || sessions.length}`,
+        userName: s.UserName || "Viewer",
+        client: s.Client || "Jellyfin",
+        deviceName: s.DeviceName || "Device",
+        title,
+        subtitle,
+        itemType: item.Type || "Video",
+        isPaused: Boolean(s.PlayState?.IsPaused),
+        playMethod,
+        progressPct,
+      });
+    }
+
+    const rawRecent = Array.isArray(recentRes.data?.Items)
+      ? recentRes.data.Items
+      : [];
+    const recentItems: JellyfinRecentItem[] = rawRecent.slice(0, 6).map((item, idx) => {
+      const epCode = formatEpisodeCode(item.ParentIndexNumber, item.IndexNumber);
+      const isEpisode = item.Type === "Episode" && item.SeriesName;
+      return {
+        id: item.Id || `recent-${idx}`,
+        title: isEpisode ? item.SeriesName! : item.Name || "Untitled",
+        subtitle: isEpisode
+          ? [epCode, item.Name].filter(Boolean).join(" · ") || null
+          : item.ProductionYear
+            ? String(item.ProductionYear)
+            : "Movie",
+        itemType: item.Type || "Movie",
+        dateCreated: item.DateCreated || null,
+        year: typeof item.ProductionYear === "number" ? item.ProductionYear : null,
+      };
+    });
+
+    return {
+      state: "ok",
+      data: {
+        serverName: infoRes.data?.ServerName?.trim() || "Jellyfin",
+        version: infoRes.data?.Version?.trim() || null,
+        movieCount: Number(countsRes.data?.MovieCount) || 0,
+        seriesCount: Number(countsRes.data?.SeriesCount) || 0,
+        episodeCount: Number(countsRes.data?.EpisodeCount) || 0,
+        activeStreams: sessions.length,
+        transcodingStreams,
+        sessions,
+        recentItems,
+      },
+      error: null,
+      latencyMs: Date.now() - started,
+      fetchedAt,
+    };
+  } catch (err) {
+    return {
+      state: "error",
+      data: null,
+      error: errMsg(err),
+      latencyMs: null,
+      fetchedAt,
+    };
+  }
+}
+
 export async function getDashboardData(forceRefresh = false): Promise<DashboardPayload> {
   const now = Date.now();
   if (
@@ -1807,6 +2024,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     updater,
     semaphore,
     vpn,
+    jellyfin,
     caddy,
     services,
   ] = await Promise.all([
@@ -1820,6 +2038,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     collectUpdater(config),
     collectSemaphore(config),
     collectDownloadsVpn(config),
+    collectJellyfin(config),
     fetchCaddyTopology(config),
     checkServiceLinks(),
   ]);
@@ -1843,7 +2062,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardP
     attention,
     apps: { budget, garage, travel },
     merchant,
-    infra: { proxmox, adguard, docker, updater, semaphore, vpn, caddy },
+    infra: { proxmox, adguard, docker, updater, semaphore, vpn, jellyfin, caddy },
     services,
   };
 

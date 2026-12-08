@@ -18,7 +18,9 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Film,
   Flame,
+  Gauge,
   GitBranch,
   Globe,
   Home,
@@ -26,6 +28,7 @@ import {
   LayoutDashboard,
   Moon,
   Network,
+  Pause,
   Play,
   Plus,
   RefreshCw,
@@ -202,6 +205,8 @@ export function DashboardApp({
   const [dockerFilter, setDockerFilter] = useState<"all" | "running" | "issues">("all");
   const [rebuildingStack, setRebuildingStack] = useState<UpdaterStack | null>(null);
   const [semaphoreModal, setSemaphoreModal] = useState<SemaphoreModalTarget | null>(null);
+  const [qbitActionBusy, setQbitActionBusy] = useState<string | null>(null);
+  const [qbitActionError, setQbitActionError] = useState<string | null>(null);
 
   // Sync saved theme, privacy preference & URL hash view from browser after hydration
   useEffect(() => {
@@ -301,6 +306,34 @@ export function DashboardApp({
     }
   }, []);
 
+  async function runQbitAction(
+    action: "pause_all" | "resume_all" | "toggle_alt_speed"
+  ) {
+    setQbitActionBusy(action);
+    setQbitActionError(null);
+    try {
+      const res = await fetch("/api/qbit/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+      if (!res.ok || !body.ok) {
+        throw new Error(body.error || `HTTP ${res.status}`);
+      }
+      await fetchDashboard(true);
+    } catch (err) {
+      setQbitActionError(
+        err instanceof Error ? err.message : "qBittorrent action failed"
+      );
+    } finally {
+      setQbitActionBusy(null);
+    }
+  }
+
   // Auto-refresh interval
   useEffect(() => {
     const sec = data.settings.refreshIntervalSec ?? 60;
@@ -350,6 +383,7 @@ export function DashboardApp({
   const updaterMod = data?.infra.updater;
   const semaphoreMod = data?.infra.semaphore;
   const vpnMod = data?.infra.vpn;
+  const jellyfinMod = data?.infra.jellyfin;
 
   const updaterStacks = updaterMod?.data?.stacks || [];
   function findStackForName(name: string): UpdaterStack | null {
@@ -2358,6 +2392,59 @@ export function DashboardApp({
                                   </div>
                                 </div>
 
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 6,
+                                    flexWrap: "wrap",
+                                  }}
+                                >
+                                  <button
+                                    type="button"
+                                    className={`btn btn-sm ${qbitData.altSpeedEnabled ? "btn-active-pill" : ""}`}
+                                    disabled={qbitActionBusy !== null}
+                                    onClick={() => void runQbitAction("toggle_alt_speed")}
+                                    title="Toggle qBittorrent alternative speed limits (Turtle Mode)"
+                                  >
+                                    <Gauge size={13} />
+                                    {qbitActionBusy === "toggle_alt_speed"
+                                      ? "Toggling…"
+                                      : qbitData.altSpeedEnabled
+                                        ? "Turtle ON"
+                                        : "Turtle Mode"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    disabled={qbitActionBusy !== null}
+                                    onClick={() => void runQbitAction("pause_all")}
+                                    title="Pause all torrents in qBittorrent"
+                                  >
+                                    <Pause size={13} />
+                                    {qbitActionBusy === "pause_all" ? "Pausing…" : "Pause All"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    disabled={qbitActionBusy !== null}
+                                    onClick={() => void runQbitAction("resume_all")}
+                                    title="Resume all torrents in qBittorrent"
+                                  >
+                                    <Play size={13} />
+                                    {qbitActionBusy === "resume_all" ? "Resuming…" : "Resume All"}
+                                  </button>
+                                </div>
+
+                                {qbitActionError && (
+                                  <div
+                                    className="field-hint"
+                                    style={{ color: "var(--status-danger)" }}
+                                  >
+                                    {qbitActionError}
+                                  </div>
+                                )}
+
                                 {qbitData.torrents.length > 0 ? (
                                   <div className="ops-list">
                                     {qbitData.torrents.slice(0, 5).map((t) => (
@@ -2438,6 +2525,266 @@ export function DashboardApp({
                             onClick={() => openSettings("infra")}
                           >
                             Configure Downloads &amp; VPN
+                          </button>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })()}
+
+                {/* --- Jellyfin Media Server Card --- */}
+                {data.settings.jellyfinEnabled && (() => {
+                  const jf = jellyfinMod?.state === "ok" ? jellyfinMod.data : null;
+                  const streaming = Boolean(jf && jf.activeStreams > 0);
+                  const jfHref =
+                    data.settings.jellyfinPublicUrl || "https://jellyfin.home.arpa";
+
+                  return (
+                    <article className="card ops-card">
+                      <div className="card-head">
+                        <div className="card-title-group">
+                          <div className={`app-badge ${streaming ? "ok" : "infra"}`}>
+                            <Tv size={17} />
+                          </div>
+                          <div style={{ minWidth: 0 }}>
+                            <h3 className="card-title">Jellyfin Media</h3>
+                            <div className="card-sub mono">
+                              {jf
+                                ? `${jf.serverName}${jf.version ? ` v${jf.version}` : ""} · ${getHostnameLabel(jfHref)}`
+                                : getHostnameLabel(jfHref)}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="card-head-actions">
+                          {jf && (
+                            <span
+                              className={`pill ${streaming ? "pill-ok" : "pill-neutral"}`}
+                            >
+                              {streaming
+                                ? `${jf.activeStreams} Streaming`
+                                : "Idle"}
+                            </span>
+                          )}
+                          <a
+                            href="https://requests.home.arpa"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="card-open-link"
+                          >
+                            Requests <ArrowUpRight size={13} />
+                          </a>
+                          <a
+                            href={jfHref}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="card-open-link"
+                          >
+                            Jellyfin <ArrowUpRight size={13} />
+                          </a>
+                        </div>
+                      </div>
+
+                      {jf ? (
+                        <div className="ops-grid">
+                          {/* Left Column: Library Counts & Now Playing */}
+                          <div className="ops-col">
+                            <div className="ops-subhead">
+                              <span>Library &amp; Now Playing</span>
+                              <span className="mono">
+                                {jf.transcodingStreams > 0
+                                  ? `${jf.transcodingStreams} transcoding`
+                                  : streaming
+                                    ? "Direct Play"
+                                    : "Ready"}
+                              </span>
+                            </div>
+
+                            <div className="stat-strip-3">
+                              <div className="stat-tile">
+                                <div className="stat-tile-label">Movies</div>
+                                <div className="stat-tile-value">
+                                  {jf.movieCount.toLocaleString("en-US")}
+                                </div>
+                              </div>
+                              <div className="stat-tile">
+                                <div className="stat-tile-label">Shows</div>
+                                <div className="stat-tile-value">
+                                  {jf.seriesCount.toLocaleString("en-US")}
+                                </div>
+                              </div>
+                              <div className="stat-tile">
+                                <div className="stat-tile-label">Episodes</div>
+                                <div className="stat-tile-value">
+                                  {jf.episodeCount.toLocaleString("en-US")}
+                                </div>
+                              </div>
+                            </div>
+
+                            {jf.sessions.length > 0 ? (
+                              <div className="ops-list">
+                                {jf.sessions.map((s) => (
+                                  <div
+                                    key={s.id}
+                                    className="ops-row"
+                                    style={{
+                                      flexDirection: "column",
+                                      alignItems: "stretch",
+                                      gap: 6,
+                                    }}
+                                  >
+                                    <div
+                                      style={{
+                                        display: "flex",
+                                        alignItems: "center",
+                                        justifyContent: "space-between",
+                                        gap: 8,
+                                      }}
+                                    >
+                                      <div style={{ minWidth: 0, flex: 1 }}>
+                                        <div className="mini-row-title" title={s.title}>
+                                          {s.title}
+                                          {s.subtitle ? ` · ${s.subtitle}` : ""}
+                                        </div>
+                                        <div className="mini-row-sub mono">
+                                          {s.userName} · {s.deviceName} ({s.client}) · {s.progressPct}%
+                                        </div>
+                                      </div>
+                                      <div
+                                        style={{
+                                          display: "flex",
+                                          alignItems: "center",
+                                          gap: 5,
+                                          flexShrink: 0,
+                                        }}
+                                      >
+                                        {s.isPaused && (
+                                          <span className="pill pill-neutral">Paused</span>
+                                        )}
+                                        <span
+                                          className={`pill ${s.playMethod === "Transcode" ? "pill-warn" : "pill-ok"}`}
+                                        >
+                                          {s.playMethod}
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <div className="meter-track" style={{ height: 4 }}>
+                                      <div
+                                        className={`meter-fill ${s.playMethod === "Transcode" ? "warn" : ""}`}
+                                        style={{ width: `${Math.max(2, s.progressPct)}%` }}
+                                      />
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <div className="module-notice">
+                                <div className="module-notice-title">No active streams</div>
+                                <div className="module-notice-desc">
+                                  Jellyfin is idle and ready to stream from /mnt/media.
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Right Column: Recently Added Media */}
+                          <div className="ops-col">
+                            <div className="ops-subhead">
+                              <span>Recently Added</span>
+                              <span className="mono">
+                                {jf.recentItems.length > 0
+                                  ? `Latest ${Math.min(5, jf.recentItems.length)}`
+                                  : "Empty"}
+                              </span>
+                            </div>
+
+                            {jf.recentItems.length > 0 ? (
+                              <div className="ops-list">
+                                {jf.recentItems.slice(0, 5).map((item) => {
+                                  const isMovie = item.itemType === "Movie";
+                                  return (
+                                    <div key={item.id} className="ops-row">
+                                      <div className="mini-row-left">
+                                        {isMovie ? (
+                                          <Film
+                                            size={14}
+                                            style={{
+                                              color: "var(--accent-primary)",
+                                              flexShrink: 0,
+                                            }}
+                                          />
+                                        ) : (
+                                          <Tv
+                                            size={14}
+                                            style={{
+                                              color: "var(--accent-primary)",
+                                              flexShrink: 0,
+                                            }}
+                                          />
+                                        )}
+                                        <div style={{ minWidth: 0 }}>
+                                          <div className="mini-row-title" title={item.title}>
+                                            {item.title}
+                                          </div>
+                                          {item.subtitle && (
+                                            <div className="mini-row-sub">
+                                              {item.subtitle}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                      <div
+                                        style={{
+                                          display: "flex",
+                                          alignItems: "center",
+                                          gap: 6,
+                                          flexShrink: 0,
+                                        }}
+                                      >
+                                        <span className="type-tag">
+                                          {isMovie ? "Movie" : "TV"}
+                                        </span>
+                                        {item.dateCreated && (
+                                          <span className="mini-row-right mono">
+                                            {formatShortTimestamp(
+                                              item.dateCreated,
+                                              data.generatedAt
+                                            )}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <div className="module-notice">
+                                <div className="module-notice-title">No media indexed yet</div>
+                                <div className="module-notice-desc">
+                                  Request movies or shows in Seerr and newly added titles will appear here automatically.
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div
+                          className={`module-notice ${jellyfinMod?.state === "error" ? "error" : ""}`}
+                        >
+                          <div className="module-notice-title">
+                            {jellyfinMod?.state === "unconfigured"
+                              ? "Connect Jellyfin Media Server"
+                              : "Jellyfin API error"}
+                          </div>
+                          <div className="module-notice-desc">
+                            {jellyfinMod?.error ||
+                              "Add your Jellyfin API Key in Settings → Infrastructure to view live streams, library counts, and recently added media."}
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => openSettings("infra")}
+                          >
+                            Configure Jellyfin
                           </button>
                         </div>
                       )}

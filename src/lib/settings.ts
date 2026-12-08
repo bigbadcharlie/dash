@@ -54,6 +54,10 @@ const DEFAULTS = {
   qbitPublicUrl: "https://qbit.home.arpa",
   qbitUsername: "admin",
 
+  jellyfinEnabled: true,
+  jellyfinUrl: "http://192.168.86.54:8096",
+  jellyfinPublicUrl: "https://jellyfin.home.arpa",
+
   merchantEnabled: true,
   merchantName: "Untitled Merchant",
   merchantStoreUrl: "",
@@ -173,6 +177,7 @@ export function getResolvedConfig(): ResolvedDashConfig {
   const semTok = resolveSecret(map, "semaphore_token", "SEMAPHORE_API_TOKEN");
   const gluetunKey = resolveSecret(map, "gluetun_api_key", "GLUETUN_API_KEY");
   const qbitPass = resolveSecret(map, "qbit_password", "QBIT_PASSWORD");
+  const jfKey = resolveSecret(map, "jellyfin_api_key", "JELLYFIN_API_KEY");
   const merchGhTok = resolveSecret(map, "merchant_github_token", "MERCHANT_GITHUB_TOKEN");
   const merchSumTok = resolveSecret(map, "merchant_summary_token", "MERCHANT_SUMMARY_TOKEN");
 
@@ -251,6 +256,14 @@ export function getResolvedConfig(): ResolvedDashConfig {
     qbitPasswordConfigured: Boolean(qbitPass.value),
     qbitPasswordSource: qbitPass.source,
 
+    jellyfinEnabled: resolveBool(map, "jellyfin_enabled", null, DEFAULTS.jellyfinEnabled),
+    jellyfinUrl: resolveString(map, "jellyfin_url", "JELLYFIN_URL", DEFAULTS.jellyfinUrl),
+    jellyfinPublicUrl: resolveString(map, "jellyfin_public_url", "JELLYFIN_PUBLIC_URL", DEFAULTS.jellyfinPublicUrl),
+    jellyfinApiKey: jfKey.value,
+    jellyfinApiKeyConfigured: Boolean(jfKey.value),
+    jellyfinApiKeySource: jfKey.source,
+    jellyfinApiKeyPreview: jfKey.value ? maskSecret(jfKey.value) : null,
+
     merchantEnabled: resolveBool(map, "merchant_enabled", null, DEFAULTS.merchantEnabled),
     merchantName: resolveString(map, "merchant_name", "MERCHANT_NAME", DEFAULTS.merchantName) || DEFAULTS.merchantName,
     merchantStoreUrl: resolveString(map, "merchant_store_url", "MERCHANT_STORE_URL", DEFAULTS.merchantStoreUrl),
@@ -284,6 +297,7 @@ export function getPublicSettings(): DashPublicSettings {
     semaphoreToken: _st,
     gluetunApiKey: _gk,
     qbitPassword: _qp,
+    jellyfinApiKey: _jf,
     merchantGithubToken: _mgt,
     merchantSummaryToken: _mst,
     ...pub
@@ -295,6 +309,7 @@ export function getPublicSettings(): DashPublicSettings {
   void _st;
   void _gk;
   void _qp;
+  void _jf;
   void _mgt;
   void _mst;
   return pub;
@@ -325,6 +340,8 @@ export function updateSettings(payload: Record<string, unknown>): DashPublicSett
     ["qbitUrl", "qbit_url"],
     ["qbitPublicUrl", "qbit_public_url"],
     ["qbitUsername", "qbit_username"],
+    ["jellyfinUrl", "jellyfin_url"],
+    ["jellyfinPublicUrl", "jellyfin_public_url"],
     ["merchantName", "merchant_name"],
     ["merchantStoreUrl", "merchant_store_url"],
     ["merchantAppUrl", "merchant_app_url"],
@@ -351,6 +368,7 @@ export function updateSettings(payload: Record<string, unknown>): DashPublicSett
     ["updaterEnabled", "updater_enabled"],
     ["semaphoreEnabled", "semaphore_enabled"],
     ["vpnEnabled", "vpn_enabled"],
+    ["jellyfinEnabled", "jellyfin_enabled"],
     ["merchantEnabled", "merchant_enabled"],
   ];
   for (const [field, dbKey] of boolMap) {
@@ -381,6 +399,7 @@ export function updateSettings(payload: Record<string, unknown>): DashPublicSett
     ["semaphoreToken", "clearSemaphoreToken", "semaphore_token"],
     ["gluetunApiKey", "clearGluetunApiKey", "gluetun_api_key"],
     ["qbitPassword", "clearQbitPassword", "qbit_password"],
+    ["jellyfinApiKey", "clearJellyfinApiKey", "jellyfin_api_key"],
     ["merchantGithubToken", "clearMerchantGithubToken", "merchant_github_token"],
     ["merchantSummaryToken", "clearMerchantSummaryToken", "merchant_summary_token"],
   ];

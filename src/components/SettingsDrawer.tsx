@@ -29,6 +29,7 @@ type TestTarget =
   | "updater"
   | "semaphore"
   | "vpn"
+  | "jellyfin"
   | "merchant"
   | "merchant_summary";
 
@@ -164,6 +165,16 @@ export function SettingsDrawer({
   const [qbitPasswordInput, setQbitPasswordInput] = useState("");
   const [clearQbitPassword, setClearQbitPassword] = useState(false);
 
+  const [jellyfinEnabled, setJellyfinEnabled] = useState(
+    settings.jellyfinEnabled
+  );
+  const [jellyfinUrl, setJellyfinUrl] = useState(settings.jellyfinUrl);
+  const [jellyfinPublicUrl, setJellyfinPublicUrl] = useState(
+    settings.jellyfinPublicUrl
+  );
+  const [jellyfinApiKeyInput, setJellyfinApiKeyInput] = useState("");
+  const [clearJellyfinApiKey, setClearJellyfinApiKey] = useState(false);
+
   const [merchantEnabled, setMerchantEnabled] = useState(
     settings.merchantEnabled
   );
@@ -281,6 +292,12 @@ export function SettingsDrawer({
     setQbitPasswordInput("");
     setClearQbitPassword(false);
 
+    setJellyfinEnabled(settings.jellyfinEnabled);
+    setJellyfinUrl(settings.jellyfinUrl);
+    setJellyfinPublicUrl(settings.jellyfinPublicUrl);
+    setJellyfinApiKeyInput("");
+    setClearJellyfinApiKey(false);
+
     setMerchantEnabled(settings.merchantEnabled);
     setMerchantName(settings.merchantName);
     setMerchantStoreUrl(settings.merchantStoreUrl);
@@ -361,6 +378,8 @@ export function SettingsDrawer({
             qbitUrl,
             qbitUsername,
             qbitPassword: qbitPasswordInput || undefined,
+            jellyfinUrl,
+            jellyfinApiKey: jellyfinApiKeyInput || undefined,
             merchantName,
             merchantStoreUrl,
             merchantAppUrl,
@@ -445,6 +464,11 @@ export function SettingsDrawer({
           qbitUsername,
           qbitPassword: qbitPasswordInput,
           clearQbitPassword,
+          jellyfinEnabled,
+          jellyfinUrl,
+          jellyfinPublicUrl,
+          jellyfinApiKey: jellyfinApiKeyInput,
+          clearJellyfinApiKey,
           merchantEnabled,
           merchantName,
           merchantStoreUrl,
@@ -1460,6 +1484,79 @@ export function SettingsDrawer({
                   Queries Gluetun&apos;s control server on the internal <code>proxy</code> network to verify your live Mullvad exit IP &amp; country, plus optional qBittorrent transfer speeds and active queue.
                 </span>
                 {renderTestBanner("vpn")}
+              </div>
+
+              <div className="config-group">
+                <div className="config-group-head">
+                  <h3 className="config-group-title">Jellyfin Media Server</h3>
+                  {renderTestButton("jellyfin")}
+                </div>
+                <label className="toggle-row">
+                  <span>Show Jellyfin Media card (Now Playing, counts &amp; recent)</span>
+                  <input
+                    type="checkbox"
+                    checked={jellyfinEnabled}
+                    onChange={(e) => setJellyfinEnabled(e.target.checked)}
+                  />
+                </label>
+                <div className="field-grid">
+                  <div className="field">
+                    <label htmlFor="cfg-jf-url">Internal URL (LAN)</label>
+                    <input
+                      id="cfg-jf-url"
+                      className="input mono"
+                      value={jellyfinUrl}
+                      onChange={(e) => setJellyfinUrl(e.target.value)}
+                      placeholder="http://192.168.86.54:8096"
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="cfg-jf-pub">Browser URL</label>
+                    <input
+                      id="cfg-jf-pub"
+                      className="input mono"
+                      value={jellyfinPublicUrl}
+                      onChange={(e) => setJellyfinPublicUrl(e.target.value)}
+                      placeholder="https://jellyfin.home.arpa"
+                    />
+                  </div>
+                </div>
+                <div className="field">
+                  <label htmlFor="cfg-jf-key">Jellyfin API Key</label>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <input
+                      id="cfg-jf-key"
+                      type="password"
+                      className="input mono"
+                      value={jellyfinApiKeyInput}
+                      onChange={(e) => {
+                        setJellyfinApiKeyInput(e.target.value);
+                        setClearJellyfinApiKey(false);
+                      }}
+                      placeholder={
+                        settings.jellyfinApiKeyConfigured && !clearJellyfinApiKey
+                          ? `Saved (${settings.jellyfinApiKeyPreview})`
+                          : "Jellyfin Dashboard → API Keys → +"
+                      }
+                    />
+                    {settings.jellyfinApiKeyConfigured && !clearJellyfinApiKey && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger-text"
+                        onClick={() => {
+                          setClearJellyfinApiKey(true);
+                          setJellyfinApiKeyInput("");
+                        }}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <span className="field-hint">
+                    Create a key in Jellyfin under <strong>Dashboard → API Keys</strong> (e.g. name it <code>HomeHub</code>). Stored server-side in local SQLite.
+                  </span>
+                </div>
+                {renderTestBanner("jellyfin")}
               </div>
             </>
           )}

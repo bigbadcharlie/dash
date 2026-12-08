@@ -101,6 +101,14 @@ export interface DashPublicSettings {
   qbitPasswordConfigured: boolean;
   qbitPasswordSource: "settings" | "env" | "none";
 
+  // Jellyfin Media Server
+  jellyfinEnabled: boolean;
+  jellyfinUrl: string;
+  jellyfinPublicUrl: string;
+  jellyfinApiKeyConfigured: boolean;
+  jellyfinApiKeySource: "settings" | "env" | "none";
+  jellyfinApiKeyPreview: string | null;
+
   // Production Webstore (Untitled Merchant on Firebase)
   merchantEnabled: boolean;
   merchantName: string;
@@ -130,6 +138,7 @@ export interface ResolvedDashConfig extends DashPublicSettings {
   semaphoreToken: string | null;
   gluetunApiKey: string | null;
   qbitPassword: string | null;
+  jellyfinApiKey: string | null;
   merchantGithubToken: string | null;
   merchantSummaryToken: string | null;
 }
@@ -521,6 +530,7 @@ export interface DownloadsVpnSummary {
     connected: boolean;
     dlSpeedBytes: number;
     upSpeedBytes: number;
+    altSpeedEnabled: boolean;
     activeCount: number;
     downloadingCount: number;
     seedingCount: number;
@@ -529,6 +539,40 @@ export interface DownloadsVpnSummary {
     torrents: TorrentQueueItem[];
     error: string | null;
   };
+}
+
+export interface JellyfinSessionItem {
+  id: string;
+  userName: string;
+  client: string;
+  deviceName: string;
+  title: string;
+  subtitle: string | null;
+  itemType: string;
+  isPaused: boolean;
+  playMethod: "DirectPlay" | "DirectStream" | "Transcode" | "Unknown";
+  progressPct: number;
+}
+
+export interface JellyfinRecentItem {
+  id: string;
+  title: string;
+  subtitle: string | null;
+  itemType: string;
+  dateCreated: string | null;
+  year: number | null;
+}
+
+export interface JellyfinSummary {
+  serverName: string;
+  version: string | null;
+  movieCount: number;
+  seriesCount: number;
+  episodeCount: number;
+  activeStreams: number;
+  transcodingStreams: number;
+  sessions: JellyfinSessionItem[];
+  recentItems: JellyfinRecentItem[];
 }
 
 export interface DashboardPayload {
@@ -549,6 +593,7 @@ export interface DashboardPayload {
     updater: ModuleResult<UpdaterSummary>;
     semaphore: ModuleResult<SemaphoreSummary>;
     vpn: ModuleResult<DownloadsVpnSummary>;
+    jellyfin: ModuleResult<JellyfinSummary>;
     caddy: CaddyTopologySummary | null;
   };
   services: ServiceLinkWithStatus[];

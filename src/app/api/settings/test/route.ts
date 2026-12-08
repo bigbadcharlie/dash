@@ -5,6 +5,7 @@ import {
   collectDocker,
   collectDownloadsVpn,
   collectGarage,
+  collectJellyfin,
   collectMerchant,
   collectProxmox,
   collectSemaphore,
@@ -27,6 +28,7 @@ type TestTarget =
   | "updater"
   | "semaphore"
   | "vpn"
+  | "jellyfin"
   | "merchant"
   | "merchant_summary";
 
@@ -56,6 +58,8 @@ interface TestRequestBody {
     qbitUrl?: string;
     qbitUsername?: string;
     qbitPassword?: string;
+    jellyfinUrl?: string;
+    jellyfinApiKey?: string;
     merchantName?: string;
     merchantStoreUrl?: string;
     merchantAppUrl?: string;
@@ -124,6 +128,11 @@ export async function POST(req: NextRequest) {
       qbitPassword: ov.qbitPassword?.trim()
         ? ov.qbitPassword.trim()
         : base.qbitPassword,
+      jellyfinEnabled: true,
+      jellyfinUrl: ov.jellyfinUrl?.trim() ?? base.jellyfinUrl,
+      jellyfinApiKey: ov.jellyfinApiKey?.trim()
+        ? ov.jellyfinApiKey.trim()
+        : base.jellyfinApiKey,
       merchantEnabled: true,
       merchantName: ov.merchantName?.trim() || base.merchantName,
       merchantStoreUrl: ov.merchantStoreUrl?.trim() ?? base.merchantStoreUrl,
@@ -291,6 +300,26 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           ok: false,
           message: res.error || "Unable to reach Gluetun or qBittorrent.",
+        });
+      }
+      case "jellyfin": {
+        const res = await collectJellyfin(merged);
+        if (res.state === "ok" && res.data) {
+          const jf = res.data;
+          const ver = jf.version ? ` v${jf.version}` : "";
+          const streamStr =
+            jf.activeStreams > 0
+              ? `${jf.activeStreams} streaming`
+              : "idle";
+          return NextResponse.json({
+            ok: true,
+            latencyMs: res.latencyMs,
+            message: `Connected to ${jf.serverName}${ver} (${res.latencyMs}ms) · ${jf.movieCount} movies, ${jf.seriesCount} shows (${streamStr})`,
+          });
+        }
+        return NextResponse.json({
+          ok: false,
+          message: res.error || "Unable to reach Jellyfin.",
         });
       }
       case "merchant": {
