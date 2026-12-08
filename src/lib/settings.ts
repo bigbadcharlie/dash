@@ -5,7 +5,94 @@ import type {
   ServiceCategory,
   ServiceIconName,
   ServiceLink,
+  WidgetId,
+  WidgetSpan,
 } from "./types";
+
+export const DEFAULT_WIDGET_ORDER: WidgetId[] = [
+  "briefing",
+  "budget",
+  "garage",
+  "travel",
+  "merchant",
+  "services",
+  "proxmox",
+  "adguard",
+  "docker",
+  "vpn",
+  "jellyfin",
+  "ops",
+];
+
+export const DEFAULT_WIDGET_SPANS: Record<WidgetId, WidgetSpan> = {
+  briefing: "full",
+  budget: "third",
+  garage: "third",
+  travel: "third",
+  merchant: "full",
+  services: "full",
+  proxmox: "third",
+  adguard: "third",
+  docker: "third",
+  vpn: "half",
+  jellyfin: "half",
+  ops: "full",
+};
+
+const VALID_WIDGET_IDS = new Set<WidgetId>(DEFAULT_WIDGET_ORDER);
+const VALID_WIDGET_SPANS = new Set<WidgetSpan>(["third", "half", "full"]);
+
+function parseWidgetOrder(raw: string | undefined): WidgetId[] {
+  if (!raw) return [...DEFAULT_WIDGET_ORDER];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [...DEFAULT_WIDGET_ORDER];
+    const seen = new Set<WidgetId>();
+    const out: WidgetId[] = [];
+    for (const item of parsed) {
+      if (
+        typeof item === "string" &&
+        VALID_WIDGET_IDS.has(item as WidgetId) &&
+        !seen.has(item as WidgetId)
+      ) {
+        const id = item as WidgetId;
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    for (const id of DEFAULT_WIDGET_ORDER) {
+      if (!seen.has(id)) out.push(id);
+    }
+    return out;
+  } catch {
+    return [...DEFAULT_WIDGET_ORDER];
+  }
+}
+
+function parseWidgetSpans(
+  raw: string | undefined
+): Partial<Record<WidgetId, WidgetSpan>> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const out: Partial<Record<WidgetId, WidgetSpan>> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (
+        VALID_WIDGET_IDS.has(k as WidgetId) &&
+        typeof v === "string" &&
+        VALID_WIDGET_SPANS.has(v as WidgetSpan)
+      ) {
+        out[k as WidgetId] = v as WidgetSpan;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
 
 interface SettingRow {
   key: string;
@@ -189,6 +276,8 @@ export function getResolvedConfig(): ResolvedDashConfig {
     cpuWarnPct: resolveNum(map, "cpu_warn_pct", DEFAULTS.cpuWarnPct, 50, 99),
     ramWarnPct: resolveNum(map, "ram_warn_pct", DEFAULTS.ramWarnPct, 50, 99),
     diskWarnPct: resolveNum(map, "disk_warn_pct", DEFAULTS.diskWarnPct, 50, 99),
+    widgetOrder: parseWidgetOrder(map["widget_order"]),
+    widgetSpans: parseWidgetSpans(map["widget_spans"]),
 
     dashPublicUrl: resolveString(map, "dash_public_url", "DASH_PUBLIC_URL", DEFAULTS.dashPublicUrl),
     budgetInternalUrl: resolveString(map, "budget_internal_url", "BUDGET_INTERNAL_URL", DEFAULTS.budgetInternalUrl),
@@ -408,6 +497,24 @@ export function updateSettings(payload: Record<string, unknown>): DashPublicSett
       deleteSettingKey(dbKey);
     } else if (typeof payload[field] === "string" && (payload[field] as string).trim().length > 0) {
       setSettingKey(dbKey, (payload[field] as string).trim());
+    }
+  }
+
+  if (payload.resetWidgetLayout === true) {
+    deleteSettingKey("widget_order");
+    deleteSettingKey("widget_spans");
+  } else {
+    if (Array.isArray(payload.widgetOrder)) {
+      const cleanOrder = parseWidgetOrder(JSON.stringify(payload.widgetOrder));
+      setSettingKey("widget_order", JSON.stringify(cleanOrder));
+    }
+    if (
+      payload.widgetSpans &&
+      typeof payload.widgetSpans === "object" &&
+      !Array.isArray(payload.widgetSpans)
+    ) {
+      const cleanSpans = parseWidgetSpans(JSON.stringify(payload.widgetSpans));
+      setSettingKey("widget_spans", JSON.stringify(cleanSpans));
     }
   }
 

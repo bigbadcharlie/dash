@@ -4,11 +4,14 @@ import React, { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   ArrowUp,
   ArrowUpRight,
   BookOpen,
   Boxes,
   Camera,
+  Check,
   CheckCircle2,
   Code2,
   Compass,
@@ -23,15 +26,18 @@ import {
   Gauge,
   GitBranch,
   Globe,
+  GripVertical,
   Home,
   KeyRound,
   LayoutDashboard,
+  LayoutGrid,
   Moon,
   Network,
   Pause,
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Server,
   Settings,
   Shield,
@@ -49,6 +55,8 @@ import type {
   DashboardPayload,
   ServiceIconName,
   UpdaterStack,
+  WidgetId,
+  WidgetSpan,
 } from "@/lib/types";
 import { BuildLogModal } from "./BuildLogModal";
 import {
@@ -58,6 +66,43 @@ import {
 import { SettingsDrawer, type SettingsTab } from "./SettingsDrawer";
 import { SuiteBar } from "./SuiteBar";
 import { TopologyView } from "./TopologyView";
+
+const DEFAULT_WIDGET_ORDER_CLIENT: WidgetId[] = [
+  "briefing",
+  "budget",
+  "garage",
+  "travel",
+  "merchant",
+  "services",
+  "proxmox",
+  "adguard",
+  "docker",
+  "vpn",
+  "jellyfin",
+  "ops",
+];
+
+const WIDGET_META: Record<WidgetId, { label: string; defaultSpan: WidgetSpan }> = {
+  briefing: { label: "Daily Briefing", defaultSpan: "full" },
+  budget: { label: "Budget", defaultSpan: "third" },
+  garage: { label: "GarageLog", defaultSpan: "third" },
+  travel: { label: "PinAtlas", defaultSpan: "third" },
+  merchant: { label: "Untitled Merchant", defaultSpan: "full" },
+  services: { label: "Homelab Services", defaultSpan: "full" },
+  proxmox: { label: "Proxmox VE", defaultSpan: "third" },
+  adguard: { label: "AdGuard Home", defaultSpan: "third" },
+  docker: { label: "Docker Containers", defaultSpan: "third" },
+  vpn: { label: "Downloads & VPN", defaultSpan: "half" },
+  jellyfin: { label: "Jellyfin Media", defaultSpan: "half" },
+  ops: { label: "Security & Ops", defaultSpan: "full" },
+};
+
+const SPAN_CYCLE: WidgetSpan[] = ["third", "half", "full"];
+const SPAN_LABELS: Record<WidgetSpan, string> = {
+  third: "1/3",
+  half: "1/2",
+  full: "Full",
+};
 
 function formatMoney(value: number | null | undefined, symbol = "$"): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
@@ -208,6 +253,21 @@ export function DashboardApp({
   const [qbitActionBusy, setQbitActionBusy] = useState<string | null>(null);
   const [qbitActionError, setQbitActionError] = useState<string | null>(null);
 
+  const [editLayout, setEditLayout] = useState(false);
+  const [widgetOrder, setWidgetOrder] = useState<WidgetId[]>(
+    initialData.settings.widgetOrder?.length
+      ? initialData.settings.widgetOrder
+      : DEFAULT_WIDGET_ORDER_CLIENT
+  );
+  const [widgetSpans, setWidgetSpans] = useState<
+    Partial<Record<WidgetId, WidgetSpan>>
+  >(initialData.settings.widgetSpans || {});
+  const [draggingWidget, setDraggingWidget] = useState<WidgetId | null>(null);
+  const [dragOverWidget, setDragOverWidget] = useState<WidgetId | null>(null);
+  const [layoutSaveState, setLayoutSaveState] = useState<
+    "idle" | "saving" | "saved"
+  >("idle");
+
   // Sync saved theme, privacy preference & URL hash view from browser after hydration
   useEffect(() => {
     const mq =
@@ -251,6 +311,9 @@ export function DashboardApp({
 
   function switchView(next: "overview" | "topology") {
     setActiveView(next);
+    if (next !== "overview") {
+      setEditLayout(false);
+    }
     const nextHash = next === "topology" ? "#topology" : "";
     if (window.location.hash !== nextHash) {
       window.history.replaceState(null, "", nextHash || window.location.pathname);
@@ -296,6 +359,10 @@ export function DashboardApp({
       }
       const payload = (await res.json()) as DashboardPayload;
       setData(payload);
+      if (payload.settings.widgetOrder?.length) {
+        setWidgetOrder(payload.settings.widgetOrder);
+      }
+      setWidgetSpans(payload.settings.widgetSpans || {});
       setLoadError(null);
     } catch (err) {
       setLoadError(
@@ -305,6 +372,85 @@ export function DashboardApp({
       setRefreshing(false);
     }
   }, []);
+
+  async function persistLayout(
+    nextOrder: WidgetId[],
+    nextSpans: Partial<Record<WidgetId, WidgetSpan>>,
+    reset = false
+  ) {
+    setLayoutSaveState("saving");
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          reset
+            ? { resetWidgetLayout: true }
+            : { widgetOrder: nextOrder, widgetSpans: nextSpans }
+        ),
+      });
+      if (res.ok) {
+        setLayoutSaveState("saved");
+      } else {
+        setLayoutSaveState("idle");
+      }
+    } catch {
+      setLayoutSaveState("idle");
+    }
+  }
+
+  function isWidgetVisible(id: WidgetId): boolean {
+    if (id === "merchant") return data.settings.merchantEnabled;
+    if (id === "vpn") return data.settings.vpnEnabled;
+    if (id === "jellyfin") return data.settings.jellyfinEnabled;
+    return true;
+  }
+
+  function getWidgetSpan(id: WidgetId): WidgetSpan {
+    return widgetSpans[id] || WIDGET_META[id].defaultSpan;
+  }
+
+  function reorderWidget(fromId: WidgetId, toId: WidgetId) {
+    if (fromId === toId) return;
+    const fromIdx = widgetOrder.indexOf(fromId);
+    const toIdx = widgetOrder.indexOf(toId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const next = [...widgetOrder];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    setWidgetOrder(next);
+    void persistLayout(next, widgetSpans);
+  }
+
+  function moveWidget(id: WidgetId, direction: -1 | 1) {
+    const visible = widgetOrder.filter(isWidgetVisible);
+    const visIdx = visible.indexOf(id);
+    const targetVisIdx = visIdx + direction;
+    if (visIdx === -1 || targetVisIdx < 0 || targetVisIdx >= visible.length) {
+      return;
+    }
+    const targetId = visible[targetVisIdx];
+    reorderWidget(id, targetId);
+  }
+
+  function cycleWidgetSpan(id: WidgetId) {
+    const cur = getWidgetSpan(id);
+    const nextSpan = SPAN_CYCLE[(SPAN_CYCLE.indexOf(cur) + 1) % SPAN_CYCLE.length];
+    const nextSpans: Partial<Record<WidgetId, WidgetSpan>> = {
+      ...widgetSpans,
+      [id]: nextSpan,
+    };
+    setWidgetSpans(nextSpans);
+    void persistLayout(widgetOrder, nextSpans);
+  }
+
+  function resetLayout() {
+    const nextOrder = [...DEFAULT_WIDGET_ORDER_CLIENT];
+    const nextSpans: Partial<Record<WidgetId, WidgetSpan>> = {};
+    setWidgetOrder(nextOrder);
+    setWidgetSpans(nextSpans);
+    void persistLayout(nextOrder, nextSpans, true);
+  }
 
   async function runQbitAction(
     action: "pause_all" | "resume_all" | "toggle_alt_speed"
@@ -483,6 +629,26 @@ export function DashboardApp({
               {privacyBlur ? "Private" : "Visible"}
             </button>
 
+            {activeView === "overview" && (
+              <button
+                id="edit-layout-btn"
+                type="button"
+                className={`btn ${editLayout ? "btn-active-pill" : ""}`}
+                onClick={() => {
+                  setEditLayout((prev) => !prev);
+                  setLayoutSaveState("idle");
+                }}
+                title={
+                  editLayout
+                    ? "Finish editing dashboard layout"
+                    : "Reorder or resize dashboard widgets"
+                }
+              >
+                {editLayout ? <Check size={14} /> : <LayoutGrid size={14} />}
+                {editLayout ? "Done" : "Layout"}
+              </button>
+            )}
+
             <button
               id="refresh-dash-btn"
               type="button"
@@ -533,11 +699,11 @@ export function DashboardApp({
             onSelectRebuild={(stack) => setRebuildingStack(stack)}
             onOpenSettings={openSettings}
           />
-        ) : (
-          <>
-              {/* ===== Section 1: Daily "Needs Attention" Briefing ===== */}
-              <section className="section-block" aria-label="Daily Briefing">
-                {data.attention.length === 0 ? (
+        ) : (() => {
+          const renderWidget = (id: WidgetId): React.ReactNode => {
+            switch (id) {
+              case "briefing":
+                return data.attention.length === 0 ? (
                   <div className="briefing-nominal">
                     <div className="briefing-nominal-left">
                       <CheckCircle2 size={17} />
@@ -600,17 +766,9 @@ export function DashboardApp({
                       ))}
                     </div>
                   </div>
-                )}
-              </section>
-
-              {/* ===== Section 2: Personal Household Apps ===== */}
-              <section className="section-block" aria-label="Personal Apps">
-                <div className="section-header">
-                  <h2 className="section-title">Household Apps</h2>
-                </div>
-
-                <div className="apps-grid">
-                  {/* --- Budget Card --- */}
+                );
+              case "budget":
+                return (
                   <article className="card">
                     <div className="card-head">
                       <div className="card-title-group">
@@ -773,8 +931,9 @@ export function DashboardApp({
                       </div>
                     )}
                   </article>
-
-                  {/* --- GarageLog Card --- */}
+                );
+              case "garage":
+                return (
                   <article className="card">
                     <div className="card-head">
                       <div className="card-title-group">
@@ -931,8 +1090,9 @@ export function DashboardApp({
                       </div>
                     )}
                   </article>
-
-                  {/* --- PinAtlas Card --- */}
+                );
+              case "travel":
+                return (
                   <article className="card">
                     <div className="card-head">
                       <div className="card-title-group">
@@ -1066,11 +1226,8 @@ export function DashboardApp({
                       </div>
                     )}
                   </article>
-                </div>
-              </section>
-
-              {/* ===== Section 2.5: Production Webstore (Untitled Merchant on Firebase) ===== */}
-              {data.settings.merchantEnabled && (() => {
+                );
+              case "merchant": {
                 const m = merchantMod?.data;
                 const merchantTitle = m?.name || data.settings.merchantName || "Untitled Merchant";
                 const fbId = m?.firebaseProjectId || data.settings.merchantFirebaseProjectId.trim() || null;
@@ -1082,25 +1239,7 @@ export function DashboardApp({
                 const deploy = m?.deploy || null;
 
                 return (
-                  <section className="section-block" aria-label={merchantTitle}>
-                    <div className="section-header">
-                      <h2 className="section-title">
-                        Production · {merchantTitle}
-                        <span className="mono" style={{ fontWeight: 500 }}>
-                          · Firebase
-                        </span>
-                      </h2>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-ghost"
-                        onClick={() => openSettings("merchant")}
-                      >
-                        <Settings size={13} />
-                        Configure
-                      </button>
-                    </div>
-
-                    <article className="card merchant-card">
+                    <article className="card merchant-card" aria-label={merchantTitle}>
                       <div className="card-head">
                         <div className="card-title-group">
                           <div className="app-badge merchant">
@@ -1109,12 +1248,21 @@ export function DashboardApp({
                           <div style={{ minWidth: 0 }}>
                             <h3 className="card-title">{merchantTitle}</h3>
                             <div className="card-sub">
-                              eBay · Square · Poshmark Sync
+                              Firebase · eBay · Square · Poshmark Sync
                               {storeProbe?.url ? ` · ${getHostnameLabel(storeProbe.url)}` : ""}
                             </div>
                           </div>
                         </div>
                         <div className="card-head-actions">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            onClick={() => openSettings("merchant")}
+                            title="Configure Production Webstore"
+                          >
+                            <Settings size={13} />
+                            Configure
+                          </button>
                           {storeProbe ? (
                             <span
                               className={`pill ${storeProbe.reachability === "online" ? "pill-ok" : "pill-danger"} mono`}
@@ -1726,88 +1874,86 @@ export function DashboardApp({
                         </div>
                       </div>
                     </article>
-                  </section>
-                );
-              })()}
-
-              {/* ===== Section 3: Homelab Quick-Launch Services ===== */}
-              <section className="section-block" aria-label="Homelab Services">
-                <div className="section-header">
-                  <h2 className="section-title">
-                    Homelab Services
-                    <span className="mono" style={{ fontWeight: 500 }}>
-                      · .home.arpa
-                    </span>
-                  </h2>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-ghost"
-                    onClick={() => openSettings("services")}
-                  >
-                    <Plus size={13} />
-                    Manage
-                  </button>
-                </div>
-
-                <div className="services-grid">
-                  {data.services.map((svc) => {
-                    const dotClass =
-                      svc.reachability === "online"
-                        ? "ok"
-                        : svc.reachability === "offline"
-                          ? "danger"
-                          : "muted";
-                    return (
-                      <a
-                        key={svc.id}
-                        href={svc.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="service-tile"
-                        title={
-                          svc.reachability === "online" && svc.latencyMs !== null
-                            ? `${svc.url} · Online (${svc.latencyMs}ms)`
-                            : svc.reachability === "offline" && svc.checkError
-                              ? `${svc.url} · Offline (${svc.checkError})`
-                              : svc.url
-                        }
+                  );
+                }
+              case "services":
+                return (
+                  <article className="card" aria-label="Homelab Services">
+                    <div className="card-head">
+                      <div className="card-title-group">
+                        <div className="app-badge infra">
+                          <Globe size={17} />
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <h3 className="card-title">Homelab Services</h3>
+                          <div className="card-sub mono">
+                            .home.arpa · {data.services.length} quick-launch links
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => openSettings("services")}
                       >
-                        <div className="service-icon-box">
-                          {renderServiceIcon(svc.icon)}
-                        </div>
-                        <div className="service-body">
-                          <div className="service-name-row">
-                            <span className="service-name">{svc.name}</span>
-                          </div>
-                          <div className="service-sub">
-                            {svc.subtitle || getHostnameLabel(svc.url)}
-                          </div>
-                        </div>
-                        <div className="service-meta">
-                          <span
-                            className={`status-dot ${dotClass}`}
+                        <Plus size={13} />
+                        Manage
+                      </button>
+                    </div>
+
+                    <div className="services-grid">
+                      {data.services.map((svc) => {
+                        const dotClass =
+                          svc.reachability === "online"
+                            ? "ok"
+                            : svc.reachability === "offline"
+                              ? "danger"
+                              : "muted";
+                        return (
+                          <a
+                            key={svc.id}
+                            href={svc.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="service-tile"
                             title={
-                              svc.reachability === "offline" && svc.checkError
-                                ? `Offline: ${svc.checkError}`
-                                : svc.reachability
+                              svc.reachability === "online" && svc.latencyMs !== null
+                                ? `${svc.url} · Online (${svc.latencyMs}ms)`
+                                : svc.reachability === "offline" && svc.checkError
+                                  ? `${svc.url} · Offline (${svc.checkError})`
+                                  : svc.url
                             }
-                          />
-                          <ArrowUpRight size={13} className="service-ext" />
-                        </div>
-                      </a>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {/* ===== Section 4: Infrastructure Telemetry ===== */}
-              <section className="section-block" aria-label="Infrastructure">
-                <div className="section-header">
-                  <h2 className="section-title">Infrastructure Telemetry</h2>
-                </div>
-
-                <div className="infra-grid">
-                  {/* --- Proxmox VE Card --- */}
+                          >
+                            <div className="service-icon-box">
+                              {renderServiceIcon(svc.icon)}
+                            </div>
+                            <div className="service-body">
+                              <div className="service-name-row">
+                                <span className="service-name">{svc.name}</span>
+                              </div>
+                              <div className="service-sub">
+                                {svc.subtitle || getHostnameLabel(svc.url)}
+                              </div>
+                            </div>
+                            <div className="service-meta">
+                              <span
+                                className={`status-dot ${dotClass}`}
+                                title={
+                                  svc.reachability === "offline" && svc.checkError
+                                    ? `Offline: ${svc.checkError}`
+                                    : svc.reachability
+                                }
+                              />
+                              <ArrowUpRight size={13} className="service-ext" />
+                            </div>
+                          </a>
+                        );
+                      })}
+                    </div>
+                  </article>
+                );
+              case "proxmox":
+                return (
                   <article className="card">
                     <div className="card-head">
                       <div className="card-title-group">
@@ -1935,8 +2081,9 @@ export function DashboardApp({
                       </div>
                     )}
                   </article>
-
-                  {/* --- AdGuard Home Card --- */}
+                );
+              case "adguard":
+                return (
                   <article className="card">
                     <div className="card-head">
                       <div className="card-title-group">
@@ -2055,8 +2202,9 @@ export function DashboardApp({
                       </div>
                     )}
                   </article>
-
-                  {/* --- Docker Containers Card --- */}
+                );
+              case "docker":
+                return (
                   <article className="card">
                     <div className="card-head">
                       <div className="card-title-group">
@@ -2219,10 +2367,8 @@ export function DashboardApp({
                       </div>
                     )}
                   </article>
-                </div>
-
-                {/* --- Downloads & VPN (Mullvad Gluetun + qBittorrent) Card --- */}
-                {data.settings.vpnEnabled && (() => {
+                );
+              case "vpn": {
                   const vpnData = vpnMod?.data?.vpn || null;
                   const qbitData = vpnMod?.data?.qbit || null;
                   const exitLoc = vpnData
@@ -2530,10 +2676,8 @@ export function DashboardApp({
                       )}
                     </article>
                   );
-                })()}
-
-                {/* --- Jellyfin Media Server Card --- */}
-                {data.settings.jellyfinEnabled && (() => {
+                }
+              case "jellyfin": {
                   const jf = jellyfinMod?.state === "ok" ? jellyfinMod.data : null;
                   const streaming = Boolean(jf && jf.activeStreams > 0);
                   const jfHref =
@@ -2790,9 +2934,9 @@ export function DashboardApp({
                       )}
                     </article>
                   );
-                })()}
-
-                {/* --- Security & Ops (Semaphore UI + Trivy CVE Scan) Card --- */}
+                }
+              case "ops":
+                return (
                 <article className="card ops-card">
                   <div className="card-head">
                     <div className="card-title-group">
@@ -3063,9 +3207,156 @@ export function DashboardApp({
                     </div>
                   )}
                 </article>
-              </section>
-          </>
-        )}
+              );
+            }
+          };
+
+          const visibleWidgetIds = widgetOrder.filter(isWidgetVisible);
+
+          return (
+            <>
+              {editLayout && (
+                <div
+                  className="layout-edit-banner"
+                  role="region"
+                  aria-label="Edit dashboard layout"
+                >
+                  <div className="layout-edit-banner-left">
+                    <LayoutGrid size={16} style={{ color: "var(--accent-primary)", flexShrink: 0 }} />
+                    <span>
+                      <strong>Editing Layout</strong> — Drag widgets to reorder, use arrows to nudge, or click the width badge (1/3 · 1/2 · Full) to resize.
+                    </span>
+                  </div>
+                  <div className="layout-edit-banner-actions">
+                    {layoutSaveState === "saving" && (
+                      <span className="sync-stamp">Saving…</span>
+                    )}
+                    {layoutSaveState === "saved" && (
+                      <span className="sync-stamp" style={{ color: "var(--status-ok)" }}>
+                        Saved
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={resetLayout}
+                    >
+                      <RotateCcw size={13} />
+                      Reset Default
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => setEditLayout(false)}
+                    >
+                      <Check size={13} />
+                      Done
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="widgets-grid">
+                {visibleWidgetIds.map((id, visIdx) => {
+                  const span = getWidgetSpan(id);
+                  const isDragging = draggingWidget === id;
+                  const isDragOver = dragOverWidget === id && draggingWidget !== id;
+                  return (
+                    <div
+                      key={id}
+                      className={`widget-slot widget-span-${span}${editLayout ? " editing" : ""}${isDragging ? " dragging" : ""}${isDragOver ? " drag-over" : ""}`}
+                      draggable={editLayout}
+                      onDragStart={(e) => {
+                        if (!editLayout) return;
+                        setDraggingWidget(id);
+                        e.dataTransfer.effectAllowed = "move";
+                        e.dataTransfer.setData("text/plain", id);
+                      }}
+                      onDragOver={(e) => {
+                        if (!editLayout || !draggingWidget || draggingWidget === id) {
+                          return;
+                        }
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        if (dragOverWidget !== id) setDragOverWidget(id);
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                          setDragOverWidget((prev) => (prev === id ? null : prev));
+                        }
+                      }}
+                      onDrop={(e) => {
+                        if (!editLayout) return;
+                        e.preventDefault();
+                        const from =
+                          draggingWidget ||
+                          (e.dataTransfer.getData("text/plain") as WidgetId);
+                        if (from && from !== id) {
+                          reorderWidget(from, id);
+                        }
+                        setDraggingWidget(null);
+                        setDragOverWidget(null);
+                      }}
+                      onDragEnd={() => {
+                        setDraggingWidget(null);
+                        setDragOverWidget(null);
+                      }}
+                    >
+                      {editLayout && (
+                        <div className="widget-edit-bar">
+                          <span className="widget-edit-handle">
+                            <GripVertical size={13} />
+                            <span>{WIDGET_META[id].label}</span>
+                          </span>
+                          <div className="widget-edit-controls">
+                            <button
+                              type="button"
+                              className="widget-edit-btn mono"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                cycleWidgetSpan(id);
+                              }}
+                              title="Cycle widget width (1/3 · 1/2 · Full)"
+                            >
+                              {SPAN_LABELS[span]}
+                            </button>
+                            <button
+                              type="button"
+                              className="widget-edit-btn"
+                              disabled={visIdx === 0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                moveWidget(id, -1);
+                              }}
+                              aria-label={`Move ${WIDGET_META[id].label} earlier`}
+                              title="Move earlier"
+                            >
+                              <ArrowLeft size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="widget-edit-btn"
+                              disabled={visIdx === visibleWidgetIds.length - 1}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                moveWidget(id, 1);
+                              }}
+                              aria-label={`Move ${WIDGET_META[id].label} later`}
+                              title="Move later"
+                            >
+                              <ArrowRight size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {renderWidget(id)}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          );
+        })()}
       </main>
 
       <SettingsDrawer

@@ -35,6 +35,22 @@ export interface ServiceLinkWithStatus extends ServiceLink {
   checkError?: string | null;
 }
 
+export type WidgetId =
+  | "briefing"
+  | "budget"
+  | "garage"
+  | "travel"
+  | "merchant"
+  | "services"
+  | "proxmox"
+  | "adguard"
+  | "docker"
+  | "vpn"
+  | "jellyfin"
+  | "ops";
+
+export type WidgetSpan = "third" | "half" | "full";
+
 export interface DashPublicSettings {
   title: string;
   subtitle: string;
@@ -43,6 +59,8 @@ export interface DashPublicSettings {
   cpuWarnPct: number;
   ramWarnPct: number;
   diskWarnPct: number;
+  widgetOrder: WidgetId[];
+  widgetSpans: Partial<Record<WidgetId, WidgetSpan>>;
 
   // Personal apps
   dashPublicUrl: string;

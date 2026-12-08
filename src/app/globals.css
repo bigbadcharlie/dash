@@ -393,13 +393,13 @@ a {
 
 /* ===== Main Layout ===== */
 .dash-main {
-  max-width: 1320px;
+  max-width: none;
   width: 100%;
   margin: 0 auto;
-  padding: 22px 24px 48px;
+  padding: 20px 24px 48px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 20px;
 }
 
 .section-block {
@@ -1590,7 +1590,7 @@ a {
 }
 
 .dash-main-wide {
-  max-width: 1560px;
+  max-width: none;
 }
 
 /* ===== Dynamic Infrastructure Topology Visualizer ===== */
@@ -2555,3 +2555,197 @@ a {
     gap: 10px;
   }
 }
+
+/* ===== Full-Width Reorderable 12-Column Bento Widget Grid ===== */
+.widgets-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.widget-slot {
+  min-width: 0;
+  position: relative;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-radius: calc(var(--radius-lg) + 2px);
+  transition: transform 0.16s ease, opacity 0.16s ease, box-shadow 0.16s ease;
+}
+
+.widget-slot > .card,
+.widget-slot > .briefing-card,
+.widget-slot > .briefing-nominal {
+  width: 100%;
+  flex: 1;
+}
+
+.widget-slot .ops-card {
+  margin-top: 0;
+}
+
+.widget-span-full {
+  grid-column: span 12;
+}
+
+.widget-span-half {
+  grid-column: span 6;
+}
+
+.widget-span-third {
+  grid-column: span 4;
+}
+
+@media (max-width: 1280px) {
+  .widget-span-half {
+    grid-column: span 12;
+  }
+}
+
+@media (max-width: 1080px) {
+  .widget-span-third {
+    grid-column: span 6;
+  }
+}
+
+@media (max-width: 720px) {
+  .widget-span-third,
+  .widget-span-half,
+  .widget-span-full {
+    grid-column: span 12;
+  }
+}
+
+/* Container-aware internal grids so any widget adapts cleanly at 1/3, 1/2, or Full width */
+@container (max-width: 640px) {
+  .ops-grid {
+    grid-template-columns: 1fr;
+  }
+  .merchant-status-grid,
+  .merchant-links-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ===== Edit Layout Mode ===== */
+.layout-edit-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 11px 16px;
+  border-radius: var(--radius-md);
+  background: var(--accent-primary-soft);
+  border: 1px solid var(--accent-primary);
+  color: var(--ink-primary);
+}
+
+.layout-edit-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.layout-edit-banner-left strong {
+  color: var(--accent-primary);
+}
+
+.layout-edit-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.widget-slot.editing {
+  padding: 8px;
+  background: var(--bg-inset);
+  border: 1.5px dashed var(--border-strong);
+  cursor: grab;
+}
+
+.widget-slot.editing:hover {
+  border-color: var(--accent-primary);
+}
+
+.widget-slot.editing:active {
+  cursor: grabbing;
+}
+
+.widget-slot.dragging {
+  opacity: 0.45;
+  transform: scale(0.99);
+}
+
+.widget-slot.drag-over {
+  border: 2px solid var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-primary-soft);
+  background: var(--accent-primary-soft);
+}
+
+.widget-edit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px 2px;
+  user-select: none;
+}
+
+.widget-edit-handle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-secondary);
+  min-width: 0;
+}
+
+.widget-edit-handle svg {
+  color: var(--accent-primary);
+  flex-shrink: 0;
+}
+
+.widget-edit-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.widget-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.widget-edit-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+
+.widget-edit-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
